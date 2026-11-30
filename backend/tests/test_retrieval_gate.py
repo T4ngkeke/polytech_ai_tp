@@ -27,7 +27,9 @@ def test_the_call_sees_the_last_answer_and_the_question():
     assert last_answer(HISTORY) == HISTORY[1]['content'] and last_answer([HISTORY[0]]) == ''
     messages = ask_messages('Comment tu sais ça ?', 'x' * 5000)
     assert 'CONVERSATION or COURSE' in messages[0]['content']
-    assert messages[1]['content'].endswith('Comment tu sais ça ?') and ' […] ' in messages[1]['content']
+    # A usual answer is read whole: the statement asked about may stand anywhere.
+    assert messages[1]['content'].endswith('Comment tu sais ça ?') and 'x' * 5000 in messages[1]['content']
+    assert ' […] ' in ask_messages('Comment tu sais ça ?', 'x' * 20000)[1]['content']
 
 
 @pytest.mark.asyncio

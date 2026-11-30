@@ -23,13 +23,17 @@ ASK_PROMPT = (
     "student's last message. Reply with one word: CONVERSATION or COURSE.\n"
     "- CONVERSATION: the message is about the assistant's previous answer and the conversation "
     "is enough to answer it: where a statement of the answer came from or how the assistant "
-    "knows it, what a word or a sentence of the answer means, a request to say it again more "
-    "simply, shorter, longer or in another language, an objection to the answer, thanks or a "
-    "greeting.\n"
+    "knows it, a doubt or an objection about a statement of the answer (also when the message "
+    "says that the assistant only has the course: the assistant then says which statements came "
+    "from the course and which from general knowledge), what a word or a sentence of the answer "
+    "means, a request to say it again more simply, shorter, longer or in another language, "
+    "thanks or a greeting.\n"
     "- COURSE: everything else: a new notion or a new question, a request for the page or the "
-    "place in the course, a request to check something in the course, an exercise, an answer "
-    "to the assistant's question back.")
-ANSWER_HEAD, ANSWER_TAIL = 2500, 500
+    "place in the course, a request to look for or check something in the course, an exercise, "
+    "an answer to the assistant's question back.")
+# The whole answer as a rule (answers are mostly under 5000 characters): a
+# statement the student asks about may stand anywhere in it.
+ANSWER_HEAD, ANSWER_TAIL = 8000, 2000
 QUESTION_CHARS = 1500
 ASK_TOKENS = 4
 ASK_SECONDS = 15
