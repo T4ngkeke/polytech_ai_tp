@@ -110,7 +110,7 @@ VIEW_SCHEMAS: dict[str, type[ViewArgs]] = {
 }
 
 DESCRIPTIONS = {
-    'search': 'Find relevant course PDF locations using French course terms. Results are leads, not verified evidence. Read promising pages or blocks before citing them. Reformulate if necessary.',
+    'search': 'Find relevant course PDF locations using the course\'s own terms, in its language. Results are leads, not verified evidence. Read promising pages or blocks before citing them. Reformulate if necessary.',
     'open': 'List the pages of a course PDF with a short summary each, from its start or from a page handle. Use the returned cursor to continue.',
     'read': 'Read verified course text of one page (page="d1.p20") or one block (block="d1.p20.b3"), or continue with a cursor (cursor="c1"); give exactly one of them. start/end apply only to block reads. Each returned line starts with its evidence ID, cite it as [E1]. A read can be incomplete; follow the cursor it names.',
     'grep': 'Find a literal pattern in one course document, or in all of them without a document; returns blocks to read. Matches are leads; read them before citing.',

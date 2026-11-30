@@ -38,9 +38,7 @@ def test_course_tools_have_plain_names_and_no_finish():
 
 
 def test_prompt_names_the_run_limits():
-    # The default limits give the 2026-10 benchmark text unchanged.
-    assert 'at most eight course tool calls and two visual calls.' in system_prompt(8, 2)
-    assert 'at most twenty course tool calls and four visual calls.' in system_prompt(20, 4)
+    assert 'at most 8 course tool calls and\n2 visual calls;' in system_prompt(8, 2)
     assert 'at most 30 course tool calls' in system_prompt(30, 2)
 
 
@@ -64,7 +62,7 @@ async def test_prompt_uses_the_course_tools_limits():
     model = Script('Bonjour.', 'DONE')
     await ResearchRunner(CourseTools(ViewFixture(), max_tool_calls=12, max_visual_calls=3),
                          model, max_tool_calls=12).run('Bonjour')
-    assert 'at most twelve course tool calls and three visual calls.' in model.seen[0][0]['content']
+    assert 'at most 12 course tool calls and\n3 visual calls;' in model.seen[0][0]['content']
 
 
 @pytest.mark.asyncio
@@ -381,10 +379,12 @@ def test_partial_answer_lists_read_pages_once_without_claims():
         {'evidence_id': 'E1', 'document_id': doc, 'pdf_page_no': 19},
         {'evidence_id': 'E2', 'document_id': doc, 'pdf_page_no': 19},
         {'evidence_id': 'E3', 'document_id': doc, 'pdf_page_no': 20}]}
-    text = partial_answer(state, 'error')
+    text = partial_answer(state)
     assert text.splitlines()[1:] == ['- Algebre.pdf, page 19 [E1]', '- Algebre.pdf, page 20 [E3]']
-    assert "n'a pas pu être terminée (error)" in text
-    assert partial_answer({'evidence': []}, 'error') is None
+    assert text.startswith("Je n'ai pas pu terminer ma réponse.")
+    assert partial_answer(state, 'Chinese').startswith('我没能完成这个回答。')
+    assert partial_answer(state, 'German').startswith("Je n'ai pas pu terminer")   # French otherwise
+    assert partial_answer({'evidence': []}, 'English') == 'I could not finish my answer. Could you ask again?'
 
 
 @pytest.mark.asyncio
@@ -430,7 +430,7 @@ async def test_deadline_lists_the_pages_read_without_claiming_absence():
         return reply
     result = await ResearchRunner(CourseTools(ViewFixture()), slow_model, clock=lambda: now[0]).run('Q ?')
     assert result.stop_reason == 'partial_deadline_exceeded'
-    assert 'page 10 [E1]' in result.answer and 'pas de réponse vérifiée' in result.answer
+    assert 'page 10 [E1]' in result.answer and "Je n'ai pas pu terminer" in result.answer
     assert [c['evidence_id'] for c in result.citations] == ['E1']
 
 

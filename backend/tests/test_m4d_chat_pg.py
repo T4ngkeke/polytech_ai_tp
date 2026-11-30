@@ -372,7 +372,7 @@ async def test_research_history_capped_and_quota_error(pg_session, tmp_path, mon
             assert sum(estimate_tokens(m['content']) for m in history) <= 3276
             assert [m['role'] for m in history] == ['user', 'assistant'] * (len(history) // 2)
             # The research room comes on top of the history.
-            assert 'at most twelve course tool calls' in model_messages[0][0]['content']
+            assert 'at most 12 course tool calls' in model_messages[0][0]['content']
             # The chat page learns where the next question's history starts:
             # the first question still sent, after the ones that are not.
             start = (await client.get(f'/api/chat/sessions/{chat.id}/history-start')).json()
@@ -389,7 +389,7 @@ async def test_research_history_capped_and_quota_error(pg_session, tmp_path, mon
                 'session_id': str(chat.id), 'message': 'x' * 20001,
                 'client_request_id': str(uuid.uuid4())})
             assert too_long.status_code == 422
-            assert 'at most twelve course tool calls' in model_messages[0][0]['content']
+            assert 'at most 12 course tool calls' in model_messages[0][0]['content']
             # Room for the start, not for the whole answer: the question still
             # finishes (over the quota); the next one is refused before it starts.
             used = await client.get('/api/student/usage')
