@@ -279,15 +279,19 @@ async def test_the_answer_language_is_named_first_and_billed(pg_session, tmp_pat
                 if purpose == 'follow_ups':    # suggestions after the answer (test_follow_ups.py)
                     return ModelReply('{"follow_ups": []}', [], 'fixture', 5, 2)
                 seen.append((purpose, messages))
+                offered.append(tools)
                 return ModelReply('DONE' if purpose == 'answer_check' else 'Hallo!', [], 'flash-next', 25, 8)
+        offered = []
         class LanguageModel:
-            fail = False
+            fail, gate = False, 'COURSE'
             async def __call__(self, messages, max_output, timeout, *, purpose='', **_):
                 if purpose == 'follow_ups':    # suggestions after the answer (test_follow_ups.py)
                     return ModelReply('{"follow_ups": []}', [], 'fixture', 5, 2)
                 if LanguageModel.fail:
                     raise TimeoutError()
                 seen.append((purpose, messages))
+                if purpose == 'retrieval_gate':     # agent/context/retrieval.py
+                    return ModelReply(LanguageModel.gate, [], 'flash-next', 40, 1)
                 return ModelReply('German', [], 'flash-next', 40, 1)
         monkeypatch.setattr(chat_api, 'ResearchModel', FakeModel)
         monkeypatch.setattr(chat_api, 'language_model', lambda agent: LanguageModel())
@@ -314,6 +318,16 @@ async def test_the_answer_language_is_named_first_and_billed(pg_session, tmp_pat
                 'client_request_id': str(uuid.uuid4())})
             assert any(name == 'done' for name, _ in events(response.text))
             assert seen[-1][1][-1]['content'].endswith(GENERIC_SENTENCE)
+            # A question about the earlier answer: the same small calls, then
+            # one answer call without tools (agent/context/retrieval.py).
+            LanguageModel.fail, LanguageModel.gate = False, 'CONVERSATION'
+            seen.clear(); offered.clear()
+            response = await client.post('/api/chat/stream', json={
+                'session_id': str(chat.id), 'message': 'Wie meinst du das?',
+                'client_request_id': str(uuid.uuid4())})
+            assert any(name == 'done' for name, _ in events(response.text))
+            assert sorted(p for p, _ in seen) == ['answer', 'answer_language', 'retrieval_gate']
+            assert offered == [None]
     finally:
         app.dependency_overrides.pop(get_storage_root, None)
 

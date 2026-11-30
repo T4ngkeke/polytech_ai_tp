@@ -18,6 +18,7 @@ from sqlalchemy import select
 from backend.app.agent.tools.course import CourseTools
 from backend.app.agent.context.history import DEFAULT_CONTEXT, estimate_tokens
 from backend.app.agent.context.language import ask_language
+from backend.app.agent.context.retrieval import about_conversation
 from backend.app.agent.result import ResearchQuotaExceeded, ResearchRunStopped
 from backend.app.agent.runner import ResearchRunner, min_score_for
 from backend.app.agent.tools.access import PerCallTools, ResearchScope
@@ -229,18 +230,24 @@ async def run_persisted_research(*, scope: ResearchScope, question: str,
     try:
         billed = usage.wrap_model(run_id=started.run_id, model=model_name,
                                   alpha=token_alpha, beta=token_beta, call=model)
-        answer_language = None
+        answer_language, conversation = None, False
         if language_model is not None:
-            try:
-                answer_language = await ask_language(
-                    usage.wrap_model(run_id=started.run_id, model=model_name, alpha=token_alpha,
-                                     beta=token_beta, call=language_model),
-                    question, history, teaching_rules)
-            except (ResearchQuotaExceeded, ResearchRunStopped):
-                raise
-            except Exception as exc:
-                # The answer still comes, with the generic language sentence.
-                failure_log.record('answer_language', type(exc).__name__)
+            small = usage.wrap_model(run_id=started.run_id, model=model_name, alpha=token_alpha,
+                                     beta=token_beta, call=language_model)
+            # Two small calls at once: the answer language, and whether a
+            # follow-up is about the earlier answer (agent/context/retrieval.py).
+            named, gate = await asyncio.gather(
+                ask_language(small, question, history, teaching_rules),
+                about_conversation(small, question, history), return_exceptions=True)
+            for name, outcome in (('answer_language', named), ('retrieval_gate', gate)):
+                if isinstance(outcome, (ResearchQuotaExceeded, ResearchRunStopped, asyncio.CancelledError)):
+                    raise outcome
+                if isinstance(outcome, BaseException):
+                    # The answer still comes: the generic language sentence,
+                    # the course tools.
+                    failure_log.record(name, type(outcome).__name__)
+            answer_language = named if not isinstance(named, BaseException) else None
+            conversation = gate is True
         course_tools = CourseTools(tools, max_tool_calls=limits.tool_calls,
                                    research_seconds=limits.research_seconds,
                                    max_visual_calls=limits.visual_calls,
@@ -256,7 +263,8 @@ async def run_persisted_research(*, scope: ResearchScope, question: str,
                                   research_note=research_note, earlier_citations=earlier_citations,
                                   allow_ask=allow_ask, answer_language=answer_language,
                                   memory_context=memory_context, attachment_context=attachment_context,
-                                  images=images, exam_no_files=exam_no_files)
+                                  images=images, exam_no_files=exam_no_files,
+                                  about_conversation=conversation)
         await runs.finish_run(started.run_id, result)
     except asyncio.CancelledError:
         # Both steps in one shielded task: a second cancellation (the server

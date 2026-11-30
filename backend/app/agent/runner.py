@@ -209,6 +209,10 @@ NO_DOCUMENTS_TURN = ('This lab has no course documents yet, so there is nothing 
 EXAM_NO_FILES_TURN = ('The class is in exam mode and the teacher allowed no course file for it, so '
                       'no tools are available. Answer from general knowledge if the question allows '
                       'it. Cite nothing, and do not suggest searching the course.')
+# A question about the earlier answer (agent/context/retrieval.py): no course
+# tools; web search and Python stay when the student turned them on.
+ABOUT_CONVERSATION_TURN = ('This message is about your earlier answer: answer it from this conversation, '
+                           'without the course tools. You may cite the IDs of earlier answers [E1].')
 # The same, when the student turned web search or Python on: those tools stay.
 NO_DOCUMENTS_WEB_TURN = ('This lab has no course documents yet, so the course tools are not available. '
                          'Web search is on: use search_web and fetch_url when the question needs current '
@@ -431,7 +435,8 @@ class ResearchRunner:
                   earlier_citations: dict[str, dict] | None = None,
                   allow_ask: bool = False, answer_language: str | None = None,
                   memory_context: str = '', attachment_context: str = '',
-                  images: list[str] | None = None, exam_no_files: bool = False) -> ResearchResult:
+                  images: list[str] | None = None, exam_no_files: bool = False,
+                  about_conversation: bool = False) -> ResearchResult:
         """history: earlier chat turns ({'role', 'content'}), oldest first.
         answer_language: the language name agent/language.ask_language gave
         (None: the generic sentence).
@@ -443,7 +448,9 @@ class ResearchRunner:
         attachment_context, images: what the question attaches (agent/context/attachments.py):
         text after the question, images as image parts of the question.
         exam_no_files: the class is in exam mode and its teacher allowed no file
-        (the scope is empty): no tools at all, stop reason exam_no_files."""
+        (the scope is empty): no tools at all, stop reason exam_no_files.
+        about_conversation: the question is about the earlier answer
+        (agent/context/retrieval.py): no course tools, no ask_student, no check."""
         tools = self.course_tools
         usage: list[dict] = []
         trace: list[dict] = []
@@ -551,6 +558,13 @@ class ResearchRunner:
             note('course_tools_withdrawn', reason='no_documents')
         elif no_documents:
             withdraw('no_documents', NO_DOCUMENTS_TURN)
+        elif about_conversation and (self.web_tools or self.code_tools or self.file_tools):
+            offered = [t for t in offered if t['function']['name'] not in COURSE_TOOL_NAMES
+                       and t['function']['name'] != 'ask_student' and t['function']['name'] not in TASK_TOOL_NAMES]
+            messages.append({'role': 'user', 'content': ABOUT_CONVERSATION_TURN + language})
+            note('course_tools_withdrawn', reason='about_conversation')
+        elif about_conversation:
+            withdraw('about_conversation', ABOUT_CONVERSATION_TURN)
 
         while True:
             if tools_open:
@@ -672,7 +686,7 @@ class ResearchRunner:
                     ids=', '.join(sorted(unknown, key=lambda x: int(x[1:])))) + language})
                 note('unknown_ids_read_turn', ids=sorted(unknown))
                 continue
-            if (tools_open and not checking and not read_turn_sent and not tools.trace
+            if (tools_open and not checking and not read_turn_sent and not tools.trace and not about_conversation
                     and not other_research and not _WEB_GROUP.search(reply.content)
                     and not cited_ids(reply.content) and not malformed_refs(reply.content)):
                 # No research (course, web or Python) and no citation: ask once
@@ -686,7 +700,7 @@ class ResearchRunner:
             # finished: the model stopped calling tools by itself.
             stop = ('exam_no_files' if exam_no_files
                     else 'no_documents' if no_documents and (not tools_open or self.web_tools or self.code_tools)
-                    else 'finished' if tools_open else 'budget_exhausted')
+                    else 'finished' if tools_open or about_conversation else 'budget_exhausted')
             break
 
         if clarification is not None:
