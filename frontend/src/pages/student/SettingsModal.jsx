@@ -78,10 +78,15 @@ function Personal() {
   const load = () => api.get('/api/student/memories').then((d) => setMemories(d.items)).catch(() => setMemories([]));
   useEffect(() => { load(); }, []);
   const save = async () => {
-    try { await saveSettings({ about_me: text.trim() || null }); toast.success(t('saved')); } catch { toast.error(t('error.save')); }
+    try {
+      const user = await saveSettings({ about_me: text.trim() || null });
+      setText(user.about_me || '');  // as stored (trimmed), so Save is off again
+      toast.success(t('saved'));
+    } catch { toast.error(t('error.save')); }
   };
   const remove = async (id) => {
-    await api.delete(id ? `/api/student/memories/${id}` : '/api/student/memories').catch(() => {});
+    try { await api.delete(id ? `/api/student/memories/${id}` : '/api/student/memories'); }
+    catch (err) { toast.error(err.message || t('error.save')); }
     load();
   };
   return (

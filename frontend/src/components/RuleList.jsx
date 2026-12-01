@@ -165,6 +165,9 @@ export default function RuleList({ level, targetId, classId, inherited, inherite
     const name = editor.name.trim() || autoName(text);
     setBusy(true);
     try {
+      // A rule typed only for this list stays in the editor when it was not
+      // added (add showed why), so the text is not lost. A saved one is in My rules.
+      let done = true;
       if (editor.mode === 'edit') {
         await api.put(`/api/teacher/skill-presets/${editor.id}`, { name, content: text });
         toast.success(t('t.rl.saved', { name }));
@@ -174,10 +177,11 @@ export default function RuleList({ level, targetId, classId, inherited, inherite
         const preset = await api.post('/api/teacher/skill-presets', { name, content: text });
         loadMine(); minesChanged();
         if (await add(text, `m:${preset.id}`)) toast.success(t('t.rl.addedSaved'));
-      } else if (await add(text, null)) {
-        toast.success(t('t.rl.added', { where: t(ONLY_HERE[level]) }));
+      } else {
+        done = Boolean(await add(text, null));
+        if (done) toast.success(t('t.rl.added', { where: t(ONLY_HERE[level]) }));
       }
-      setEditor(null);
+      if (done) setEditor(null);
     } catch (err) {
       toast.error(err.message);
     } finally {
