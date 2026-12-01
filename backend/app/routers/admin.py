@@ -34,6 +34,7 @@ POST   /api/admin/maintenance/prune
 
 import csv
 import io
+import json
 import os
 import uuid
 
@@ -54,6 +55,7 @@ from backend.app.schemas import (
     AdminAnalyticsResponse,
     AdminClassResponse,
     AdminDocumentResponse,
+    ChatServer,
     ClassResponse,
     CSVImportPreviewResponse,
     DailyUsage,
@@ -270,7 +272,8 @@ async def _upsert_config(db: AsyncSession, key: str, value: str) -> None:
 # String fields (endpoints/models/knobs); token weights are handled separately.
 _LLM_CONFIG_STR_FIELDS: dict[str, str] = {
     "base_url": "LLM_BASE_URL",
-    "api_key": "LLM_API_KEY",
+    "api_key": "LLM_API_KEY",  # the shared key of all servers
+    "main_api_key": "MAIN_API_KEY",  # the main model's own key; empty = the shared key
     "model": "LLM_MODEL",
     "embedding_url": "EMBEDDING_URL",
     "embedding_api_key": "EMBEDDING_API_KEY",
@@ -289,7 +292,7 @@ _LLM_CONFIG_STR_FIELDS: dict[str, str] = {
     "vlm_model": "VLM_MODEL",
     # MinerU server of the PDF worker; empty = the worker's PDF_MINERU_SERVER_URL.
     "mineru_server_url": "PDF_MINERU_SERVER_URL",
-    "mineru_api_key": "PDF_MINERU_API_KEY",  # empty = the main model key
+    "mineru_api_key": "PDF_MINERU_API_KEY",  # empty = the shared key
     # Picture captions at ingest, by the VLM slot (documentation/PICTURE_CAPTIONS.md).
     "picture_captions": "PICTURE_CAPTIONS",
     "picture_caption_priority": "PICTURE_CAPTION_PRIORITY",
@@ -303,6 +306,21 @@ _LLM_CONFIG_STR_FIELDS: dict[str, str] = {
     "agent_max_input_tokens": "AGENT_MAX_INPUT_TOKENS",
     "history_context_percent": "HISTORY_CONTEXT_PERCENT",
 }
+
+
+def _chat_servers(raw: str) -> list[ChatServer]:
+    """The stored CHAT_SERVERS list; an unreadable value or entry is left out."""
+    try:
+        items = json.loads(raw) if raw else []
+    except ValueError:
+        return []
+    out = []
+    for item in items if isinstance(items, list) else []:
+        try:
+            out.append(ChatServer.model_validate(item))
+        except ValueError:
+            continue
+    return out
 
 
 # ===================================================================
@@ -325,6 +343,7 @@ async def get_llm_config(
     payload = {
         field: configs.get(key, "") for field, key in _LLM_CONFIG_STR_FIELDS.items()
     }
+    payload["chat_servers"] = _chat_servers(configs.get("CHAT_SERVERS", ""))
     # Token weights: reuse the single source of truth for parsing + defaults.
     routing = resolve_model_routing(configs)
     payload["token_alpha"] = routing.token_alpha
@@ -403,6 +422,11 @@ async def update_llm_config(
         value = getattr(body, field)
         if value is not None:
             await _upsert_config(db, key, value)
+    if body.chat_servers is not None:
+        ids = [s.id for s in body.chat_servers]
+        if len(set(ids)) != len(ids):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "chat_servers ids must differ")
+        await _upsert_config(db, "CHAT_SERVERS", json.dumps([s.model_dump() for s in body.chat_servers]))
     if body.token_alpha is not None:
         await _upsert_config(db, "TOKEN_ALPHA", str(body.token_alpha))
     if body.token_beta is not None:
@@ -423,7 +447,9 @@ async def import_users_csv(
     _admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> CSVImportPreviewResponse:
-    """CSV bulk import: username, password, role (optional). Dry-run by default."""
+    """CSV bulk import: username, password, role (optional). Dry-run by default.
+    An existing username gets the new password (its role stays); a deleted
+    account with that name is restored."""
     content = await file.read()
     text = content.decode("utf-8-sig")
     reader = csv.DictReader(io.StringIO(text))
@@ -485,6 +511,8 @@ async def import_users_csv(
             res = await db.execute(select(User).where(User.username == entry["username"]))
             user = res.scalar_one()
             user.hashed_password = await hash_password_async(entry["password"])
+            # A deleted account in the file is given back (delete_user only sets the flag).
+            user.is_deleted = False
             db.add(user)
         response.updated = len(to_update)
         await db.flush()

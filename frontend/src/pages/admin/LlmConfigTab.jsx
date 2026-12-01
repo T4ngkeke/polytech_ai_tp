@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import api from '../../lib/api';
-import { changes, fromConfig, payload, serverKey, serverUrl } from '../../lib/llmSettings';
+import { changes, fromConfig, payload, serverKey, serverProblem, serverUrl } from '../../lib/llmSettings';
 import { useT } from '../../lib/i18n';
 import { PageHeader, Spinner, primaryButton, outlineButton } from './shared';
 import ServersSection from './llm/ServersSection';
@@ -94,6 +94,12 @@ export default function LLMConfigTab({ onDirtyChange }) {
   const contextTokens = answerServer?.max_model_len || FALLBACK_CONTEXT;
 
   const save = async () => {
+    const incomplete = st.servers.find((s) => serverProblem(st, s));
+    if (incomplete) {
+      document.getElementById(`llm-${serverProblem(st, incomplete)}-${incomplete.id}`)?.focus();
+      toast.error(t('a.llm.incomplete', { name: incomplete.name || t('a.llm.newServer') }));
+      return;
+    }
     const invalid = rootRef.current?.querySelector('[aria-invalid="true"]');
     if (invalid) { invalid.focus(); toast.error(t('a.llm.invalid')); return; }
     const failing = st.servers.filter((s) => ['refused', 'model_missing', 'unreachable', 'invalid_url'].includes(shown[s.id]?.status));

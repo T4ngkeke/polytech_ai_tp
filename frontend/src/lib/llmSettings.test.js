@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { changes, contextShare, fromConfig, payload, testState, toFields, unusedServers, usedFor } from './llmSettings.js';
+import { changes, contextShare, fromConfig, payload, serverProblem, testState, toFields, usedFor } from './llmSettings.js';
 
 // The release settings on 2026-11-19 (fake key): every chat slot written out
 // explicitly with the main model's values, other keys empty.
@@ -46,15 +46,13 @@ test('changing the main model also moves the features that use it', () => {
 test('a second chat model for student answers is stored in the agent slot with its own key', () => {
   const st = fromConfig(RELEASE);
   st.servers.push({ id: 's2', kind: 'chat', name: 'Second chat model', url: 'https://other/v1', model: 'm2', ownKey: true, key: 'K2' });
-  assert.equal(unusedServers(st).length, 1);
   st.use.answers = 's2';
-  assert.deepEqual(unusedServers(st), []);
   const body = payload(RELEASE, st);
   assert.deepEqual([body.agent_base_url, body.agent_model, body.agent_api_key], ['https://other/v1', 'm2', 'K2']);
-  // Read back, it is a server of its own again.
+  // Read back, it is the same server again.
   const back = fromConfig({ ...RELEASE, ...body });
-  assert.equal(back.use.answers, 'agent');
-  assert.deepEqual(usedFor(back, 'agent'), ['student answers']);
+  assert.equal(back.use.answers, 's2');
+  assert.deepEqual(usedFor(back, 's2'), ['student answers']);
   assert.deepEqual(usedFor(back, 'main'), ['image views']);
 });
 
@@ -98,4 +96,91 @@ test('context shares and test results in words', () => {
   assert.equal(testState({ status: 'ok', max_model_len: 131072 }).text, 'Works · 128k');
   assert.equal(testState({ status: 'model_missing', served: ['flash-next'] }).text, 'Model not served — it has flash-next');
   assert.equal(testState({ status: 'unreachable' }).tone, 'warn');
+});
+
+test('the main model on its own server with its own key is saved and read back', () => {
+  const st = fromConfig(RELEASE);
+  st.servers[0] = { ...st.servers[0], url: 'https://llm.example/v1', model: 'mistral', ownKey: true, key: 'K_OWN' };
+  const body = payload(RELEASE, st);
+  // The shared key stays; the main model's key is stored apart.
+  assert.equal(body.main_api_key, 'K_OWN');
+  assert.equal(body.api_key, undefined);
+  assert.equal(body.base_url, 'https://llm.example/v1');
+  const saved = { ...RELEASE, main_api_key: '', ...body };
+  const back = fromConfig(saved);
+  assert.equal(back.key, 'K');
+  assert.deepEqual([back.servers[0].ownKey, back.servers[0].key], [true, 'K_OWN']);
+  // The features on the main model stay on it; the others keep the shared key.
+  assert.deepEqual(back.use, { answers: 'main', vision: 'main' });
+  assert.equal(back.servers.find((s) => s.id === 'embed').ownKey, false);
+  assert.deepEqual(changes(fromConfig(saved), back), []);
+  assert.deepEqual(payload(saved, back), {});
+  // Turning it off stores the shared key again.
+  back.servers[0] = { ...back.servers[0], ownKey: false };
+  assert.equal(payload(saved, back).main_api_key, '');
+});
+
+test('a slot with no address of its own sends the main model key', () => {
+  const c = { ...RELEASE, main_api_key: 'K_OWN', agent_base_url: '', agent_model: '', vlm_base_url: '', embedding_url: '' };
+  const st = fromConfig(c);
+  assert.deepEqual(st.use, { answers: 'main', vision: 'main' });
+  const embed = st.servers.find((s) => s.id === 'embed');
+  assert.deepEqual([embed.url, embed.ownKey, embed.key], [RELEASE.base_url, true, 'K_OWN']);
+  // A slot with its own address and no key sends the shared key: another server than the main one.
+  const other = fromConfig({ ...c, agent_base_url: RELEASE.base_url });
+  assert.equal(other.use.answers, 'agent');
+  assert.equal(other.servers.find((s) => s.id === 'agent').ownKey, false);
+});
+
+test('a server is not saved with an empty own key, or used with no address', () => {
+  const st = fromConfig(RELEASE);
+  assert.deepEqual(st.servers.map((s) => serverProblem(st, s)), ['', '', '', '']);
+  st.servers[0] = { ...st.servers[0], ownKey: true, key: ' ' };
+  assert.equal(serverProblem(st, st.servers[0]), 'key');
+  const extra = { id: 'new-1', kind: 'chat', name: 'Second', url: '', model: '', ownKey: false, key: '' };
+  st.servers.push(extra);
+  assert.equal(serverProblem(st, extra), '');          // not used yet: dropped on save, as the page says
+  st.use = { ...st.use, answers: 'new-1' };
+  assert.equal(serverProblem(st, extra), 'url');
+  // The PDF reader with no address uses the deployment's: that is fine.
+  assert.equal(serverProblem(st, st.servers.find((s) => s.id === 'pdf')), '');
+});
+
+test('chat servers keep their names, and one that no feature uses stays in reserve', () => {
+  const st = fromConfig(RELEASE);
+  st.servers.splice(1, 0,
+    { id: 'new-1', kind: 'chat', name: 'ILaaS', url: 'https://llm.example/v1', model: 'mistral', ownKey: true, key: 'K2' },
+    { id: 'new-2', kind: 'chat', name: 'Spare', url: 'http://spare:8000/v1', model: 'small', ownKey: false, key: '' });
+  st.use = { ...st.use, answers: 'new-1' };
+  const saved = { ...RELEASE, ...payload(RELEASE, st) };
+  assert.deepEqual(saved.chat_servers, [
+    { id: 'new-1', name: 'ILaaS', url: 'https://llm.example/v1', model: 'mistral', key: 'K2' },
+    { id: 'new-2', name: 'Spare', url: 'http://spare:8000/v1', model: 'small', key: '' },
+  ]);
+  const back = fromConfig(saved);
+  assert.deepEqual(back.servers.map((s) => [s.id, s.name]),
+    [['main', 'Main model'], ['new-1', 'ILaaS'], ['new-2', 'Spare'], ['embed', 'Embeddings'], ['rerank', 'Reranker'], ['pdf', 'PDF reader (MinerU)']]);
+  assert.equal(back.use.answers, 'new-1');
+  assert.deepEqual(changes(fromConfig(saved), back), []);
+  assert.deepEqual(payload(saved, back), {});
+
+  // Back to the main model: ILaaS stays, ready to be chosen again.
+  back.use = { ...back.use, answers: 'main' };
+  const saved2 = { ...saved, ...payload(saved, back) };
+  assert.equal(saved2.agent_base_url, '');
+  const back2 = fromConfig(saved2);
+  assert.equal(back2.use.answers, 'main');
+  assert.deepEqual(back2.servers.find((s) => s.id === 'new-1'), { id: 'new-1', kind: 'chat', name: 'ILaaS', url: 'https://llm.example/v1', model: 'mistral', ownKey: true, key: 'K2' });
+
+  // Removed, it is gone after the save.
+  back2.servers = back2.servers.filter((s) => s.id !== 'new-2');
+  const saved3 = { ...saved2, ...payload(saved2, back2) };
+  assert.deepEqual(saved3.chat_servers.map((s) => s.id), ['new-1']);
+});
+
+test('settings saved before the list existed still show their servers', () => {
+  // A separate answer model in the slot, no chat_servers stored yet.
+  const st = fromConfig({ ...RELEASE, agent_base_url: 'http://a:8000/v1', agent_model: 'a' });
+  assert.equal(st.use.answers, 'agent');
+  assert.equal(st.servers.find((s) => s.id === 'agent').name, 'Answer model');
 });

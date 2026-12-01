@@ -89,7 +89,7 @@ class WorkerFns:
     embed_fn: EmbedFn
     # MinerU server set in the admin map; empty = PDF_MINERU_SERVER_URL.
     mineru_server_url: str = ""
-    # Its key from the admin map (PDF_MINERU_API_KEY, else the main model key);
+    # Its key from the admin map (PDF_MINERU_API_KEY, else the shared key);
     # empty = PDF_MINERU_API_KEY of the environment.
     mineru_api_key: str = ""
     # Picture captions after reading (picture_captions.py); None = off.
@@ -218,7 +218,7 @@ async def _load_config(db: AsyncSession) -> dict:  # pragma: no cover
         "embedding_model": routing.embedding.model,
         "mineru_server_url": next((r.value.strip() for r in rows if r.key == "PDF_MINERU_SERVER_URL"), ""),
         "mineru_api_key": next((r.value.strip() for r in rows if r.key == "PDF_MINERU_API_KEY" and r.value.strip()),
-                               routing.llm.api_key if routing.llm.api_key != "local" else ""),
+                               routing.shared_key if routing.shared_key != "local" else ""),
         "vlm": (routing.vlm.base_url, routing.vlm.api_key, routing.vlm.model),
         "captions": {r.key: r.value for r in rows if r.key.startswith("PICTURE_CAPTION")},
     }

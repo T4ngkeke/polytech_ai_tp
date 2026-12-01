@@ -496,6 +496,32 @@ class TestLLMConfig:
         data = (await admin_client.get("/api/admin/llm/config")).json()
         assert data["agent_model"] == ""         # empty = inherits main LLM
         assert data["embedding_url"] == ""
+        assert data["main_api_key"] == ""        # empty = the shared key
+
+    async def test_main_model_own_key_is_stored_apart_from_the_shared_key(self, admin_client):
+        await admin_client.put("/api/admin/llm/config", json={
+            "base_url": "http://main/v1", "api_key": "shared", "model": "big",
+        })
+        resp = await admin_client.put("/api/admin/llm/config", json={
+            "base_url": "https://other/v1", "main_api_key": "own",
+        })
+        assert resp.status_code == 200
+        data = (await admin_client.get("/api/admin/llm/config")).json()
+        assert (data["base_url"], data["api_key"], data["main_api_key"]) == ("https://other/v1", "shared", "own")
+
+    async def test_chat_servers_list_is_stored_and_left_alone_when_not_sent(self, admin_client):
+        servers = [{"id": "new-1", "name": "ILaaS", "url": "https://other/v1", "model": "m", "key": "k"},
+                   {"id": "new-2", "name": "Spare", "url": "", "model": "", "key": ""}]
+        assert (await admin_client.put("/api/admin/llm/config", json={"chat_servers": servers})).status_code == 200
+        assert (await admin_client.put("/api/admin/llm/config", json={"model": "other"})).status_code == 200
+        assert (await admin_client.get("/api/admin/llm/config")).json()["chat_servers"] == servers
+        twice = [servers[0], servers[0]]
+        assert (await admin_client.put("/api/admin/llm/config", json={"chat_servers": twice})).status_code == 422
+
+    async def test_unreadable_chat_servers_value_reads_as_empty(self, admin_client, db_session):
+        db_session.add(SystemConfig(key="CHAT_SERVERS", value="not json"))
+        await db_session.commit()
+        assert (await admin_client.get("/api/admin/llm/config")).json()["chat_servers"] == []
 
 
 class TestCSVImport:
@@ -518,6 +544,20 @@ class TestCSVImport:
                                        files={"file": ("u.csv", csv, "text/csv")})
         assert resp.status_code == 200
         assert resp.json()["created"] == 1
+
+    async def test_import_restores_a_deleted_account(self, admin_client, seed_users, db_session):
+        csv = self._csv(["username,password,role", "deleted_s,newpass9,teacher"])
+        preview = (await admin_client.post("/api/admin/users/import?force=false",
+                                           files={"file": ("u.csv", csv, "text/csv")})).json()
+        assert (preview["to_create"], preview["to_update"]) == (0, 1)
+        resp = await admin_client.post("/api/admin/users/import?force=true",
+                                       files={"file": ("u.csv", csv, "text/csv")})
+        assert resp.status_code == 200 and resp.json()["updated"] == 1
+        user = seed_users["deleted"]
+        await db_session.refresh(user)
+        assert user.is_deleted is False
+        assert verify_password("newpass9", user.hashed_password)
+        assert user.role == UserRole.student  # the role column does not change an existing account
 
     async def test_empty_csv_400(self, admin_client):
         resp = await admin_client.post("/api/admin/users/import",

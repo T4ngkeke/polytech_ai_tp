@@ -6,10 +6,14 @@
  *
  * Storage (backend/app/services/model_routing.py) has one slot per use: the
  * main model, the agent (student answers), vision, embeddings, reranker, and
- * the MinerU server. An empty URL, model or key of the agent and vision slots
- * means "the main model's"; an empty vision model means vision is off. The
- * page shows one shared key (the main model's), the servers behind the slots,
- * and which server each feature calls.
+ * the MinerU server. An empty URL or model of the agent, vision and embedding
+ * slots means "the main model's"; an empty vision model means vision is off.
+ * The page shows one shared key (LLM_API_KEY), the servers behind the slots,
+ * and which server each feature calls. A server with "own key" off sends the
+ * shared key; the main model's own key is MAIN_API_KEY. A slot with no URL of
+ * its own calls the main server, so its empty key means the main model's key.
+ * The chat servers other than the main model, with their names, are also kept
+ * as a list (chat_servers), so a server no feature uses stays in reserve.
  */
 
 export const SERVER_KINDS = { chat: 'Chat model', embed: 'Embeddings', rerank: 'Reranker', pdf: 'PDF reader' };
@@ -45,29 +49,39 @@ export function numberSpec(key, config) {
   return backend ? { ...base, def: backend.default, min: backend.min, max: backend.max } : base;
 }
 
-const same = (a, b) => a.url === b.url && a.model === b.model && (a.ownKey ? a.key : '') === (b.ownKey ? b.key : '');
+const keyOf = (s) => (s.ownKey ? s.key : '');
+const same = (a, b) => a.url === b.url && a.model === b.model && keyOf(a) === keyOf(b);
 
 /** Page state from the stored settings. */
 export function fromConfig(c) {
   const key = c.api_key || '';
-  const main = { id: 'main', kind: 'chat', name: 'Main model', url: c.base_url || '', model: c.model || '', ownKey: false, key: '' };
+  const own = (slotKey) => ({ ownKey: Boolean(slotKey) && slotKey !== key, key: slotKey && slotKey !== key ? slotKey : '' });
+  const main = { id: 'main', kind: 'chat', name: 'Main model', url: c.base_url || '', model: c.model || '', ...own(c.main_api_key) };
+  // The key a slot sends: its own; with no URL of its own, the main model's (as model_routing).
+  const slotKeyOf = (url, slotKey) => slotKey || (url ? '' : keyOf(main));
   const servers = [main];
-  // A chat slot that is not the main model becomes a server of its own.
+  const taken = (id) => servers.some((x) => x.id === id);
+  // The saved chat servers first, so a feature finds its server and the server keeps its name.
+  for (const x of Array.isArray(c.chat_servers) ? c.chat_servers : []) {
+    if (!x?.id || taken(x.id)) continue;
+    servers.push({ id: x.id, kind: 'chat', name: x.name || '', url: x.url || '', model: x.model || '', ...own(x.key) });
+  }
+  // A chat slot that is not the main model nor a saved server becomes a server of its own.
   const chatServer = (id, name, url, model, slotKey) => {
-    const s = { id, kind: 'chat', name, url: url || main.url, model: model || main.model,
-      ownKey: Boolean(slotKey) && slotKey !== key, key: slotKey && slotKey !== key ? slotKey : '' };
+    const s = { id, kind: 'chat', name, url: url || main.url, model: model || main.model, ...own(slotKeyOf(url, slotKey)) };
     if (same(s, main)) return 'main';
     const found = servers.find((x) => same(x, s));
     if (found) return found.id;
+    while (taken(s.id)) s.id += '-2';
     servers.push(s);
     return s.id;
   };
   const answers = chatServer('agent', 'Answer model', c.agent_base_url, c.agent_model, c.agent_api_key);
   const visionOn = Boolean(c.vlm_model);
   const vision = visionOn ? chatServer('vision', 'Image model', c.vlm_base_url, c.vlm_model, c.vlm_api_key) : 'main';
-  const own = (slotKey) => ({ ownKey: Boolean(slotKey) && slotKey !== key, key: slotKey && slotKey !== key ? slotKey : '' });
   servers.push(
-    { id: 'embed', kind: 'embed', name: 'Embeddings', url: c.embedding_url || main.url, model: c.embedding_model || '', ...own(c.embedding_api_key) },
+    { id: 'embed', kind: 'embed', name: 'Embeddings', url: c.embedding_url || main.url, model: c.embedding_model || '',
+      ...own(slotKeyOf(c.embedding_url, c.embedding_api_key)) },
     { id: 'rerank', kind: 'rerank', name: 'Reranker', url: c.rerank_url || '', model: c.rerank_model || '', ...own(c.rerank_api_key) },
     { id: 'pdf', kind: 'pdf', name: 'PDF reader (MinerU)', url: c.mineru_server_url || '', model: '', ...own(c.mineru_api_key),
       defaultUrl: c.mineru_default_url || '' },
@@ -85,8 +99,6 @@ export function fromConfig(c) {
   };
 }
 
-const keyOf = (s) => (s.ownKey ? s.key : '');
-
 /** The stored fields that stand for a page state (every field the page owns). */
 export function toFields(st) {
   const byId = Object.fromEntries(st.servers.map((s) => [s.id, s]));
@@ -97,7 +109,9 @@ export function toFields(st) {
   const vision = slot(st.use.vision);
   const visionModel = !st.on.vision ? '' : (st.use.vision === 'main' || !byId[st.use.vision] ? main.model : vision.model);
   const out = {
-    base_url: main.url, model: main.model, api_key: st.key,
+    base_url: main.url, model: main.model, api_key: st.key, main_api_key: keyOf(main),
+    chat_servers: st.servers.filter((s) => s.kind === 'chat' && s.id !== 'main')
+      .map((s) => ({ id: s.id, name: s.name, url: s.url, model: s.model, key: keyOf(s) })),
     agent_base_url: agent.url, agent_model: agent.model, agent_api_key: agent.key,
     vlm_base_url: st.on.vision ? vision.url : '', vlm_model: visionModel, vlm_api_key: st.on.vision ? vision.key : '',
     embedding_url: byId.embed.url, embedding_model: byId.embed.model, embedding_api_key: keyOf(byId.embed),
@@ -117,18 +131,15 @@ export function payload(config, st) {
   const body = {};
   for (const [k, v] of Object.entries(fields)) {
     const stored = config[k];
-    const differs = typeof v === 'number' ? Number(stored) !== v : String(stored ?? '') !== v;
+    let differs;
+    if (Array.isArray(v)) differs = JSON.stringify(stored ?? []) !== JSON.stringify(v);
+    else if (typeof v === 'number') differs = Number(stored) !== v;
+    else differs = String(stored ?? '') !== v;
     if (differs) body[k] = v;
   }
   // "off" is the same as no reranker address; do not write it for nothing.
   if (body.rerank_enabled === 'on' && !config.rerank_enabled && config.rerank_url) delete body.rerank_enabled;
   return body;
-}
-
-/** Servers no feature uses: a chat server that is not the main model is kept only while a feature calls it. */
-export function unusedServers(st) {
-  return st.servers.filter((s) => s.kind === 'chat' && s.id !== 'main'
-    && st.use.answers !== s.id && !(st.on.vision && st.use.vision === s.id));
 }
 
 /** What each server is used for, in words. */
@@ -140,6 +151,19 @@ export function usedFor(st, id) {
   if (id === 'rerank' && st.on.rerank) out.push('reranking');
   if (id === 'pdf') out.push('PDF reading');
   return out;
+}
+
+/**
+ * The field of a server that cannot be saved as it is, or '': an own key left
+ * empty (it would be stored as "use the shared key"), or a chat server that a
+ * feature uses with no address or model (the slot would fall back to the main model).
+ */
+export function serverProblem(st, s) {
+  if (s.ownKey && !s.key.trim()) return 'key';
+  if (s.kind !== 'chat' || (s.id !== 'main' && usedFor(st, s.id).length === 0)) return '';
+  if (!s.url.trim()) return 'url';
+  if (!s.model.trim()) return 'model';
+  return '';
 }
 
 /** The key a server sends: its own, or the shared one. */

@@ -131,3 +131,30 @@ def test_vlm_uses_its_own_endpoint_when_set():
 def test_old_chat_path_settings_are_gone():
     routing = resolve_model_routing({**_BASE, "ROUTER_MODEL": "small", "RERANK_SCORE_THRESHOLD": "0.3"})
     assert not hasattr(routing, "router") and not hasattr(routing, "rerank_score_threshold")
+
+
+# --- the main model's own key (MAIN_API_KEY) --------------------------------
+
+
+def test_main_own_key_goes_only_where_the_main_server_is_called():
+    # The main model on another server with its own key; the others keep the shared key.
+    routing = resolve_model_routing({
+        **_BASE,
+        "MAIN_API_KEY": "own-key",
+        "EMBEDDING_URL": "http://embed/v1",
+        "RERANK_URL": "http://rerank",
+        "AGENT_BASE_URL": "http://agent/v1",
+        "VLM_MODEL": "vl",
+    })
+    assert routing.llm.api_key == "own-key"
+    assert routing.shared_key == "main-key"
+    assert routing.embedding.api_key == "main-key"
+    assert routing.rerank.api_key == "main-key"
+    assert routing.agent.api_key == "main-key"
+    # The vision slot has no address of its own: it calls the main server, with its key.
+    assert (routing.vlm.base_url, routing.vlm.api_key) == ("http://main/v1", "own-key")
+
+
+def test_no_main_own_key_is_the_shared_key():
+    routing = resolve_model_routing({**_BASE, "MAIN_API_KEY": ""})
+    assert routing.llm.api_key == routing.shared_key == routing.agent.api_key == "main-key"

@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import Icon from '../../../components/Icon';
-import { serverUrl, testState, unusedServers, usedFor } from '../../../lib/llmSettings';
+import { serverProblem, serverUrl, testState, usedFor } from '../../../lib/llmSettings';
 import { useT } from '../../../lib/i18n';
 import { Card, Switch } from './parts';
 
@@ -72,7 +72,12 @@ function KeyBox({ st, set }) {
 
 function ServerRow({ st, set, server: s, result, onTest }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const [opened, setOpen] = useState(false);
+  // A field that must be filled keeps the row open and red until it is.
+  const problem = serverProblem(st, s);
+  const open = opened || Boolean(problem);
+  const bad = (field) => (problem === field ? { 'aria-invalid': true } : {});
+  const red = (field) => (problem === field ? ' !border-danger' : '');
   const state = testState(result);
   const used = usedFor(st, s.id);
   const extra = s.kind === 'chat' && s.id !== 'main';
@@ -80,7 +85,9 @@ function ServerRow({ st, set, server: s, result, onTest }) {
     servers: p.servers.map((x) => (x.id === s.id ? { ...x, [field]: e.target.value } : x)) }));
   const setOwn = (on) => set((p) => ({ ...p,
     servers: p.servers.map((x) => (x.id === s.id ? { ...x, ownKey: on } : x)) }));
-  const remove = () => set((p) => ({ ...p, servers: p.servers.filter((x) => x.id !== s.id) }));
+  // A feature still set to this server (image views while off) goes back to the main model.
+  const remove = () => set((p) => ({ ...p, servers: p.servers.filter((x) => x.id !== s.id),
+    use: Object.fromEntries(Object.entries(p.use).map(([k, v]) => [k, v === s.id ? 'main' : v])) }));
   const url = serverUrl(s);
   return (
     <div className="border-t border-border-subtle first:border-t-0">
@@ -118,11 +125,11 @@ function ServerRow({ st, set, server: s, result, onTest }) {
           )}
           {s.kind !== 'pdf' && (
             <label className="flex flex-col gap-1"><span className="text-[13px] text-cream-muted">{t('a.llm.modelName')}</span>
-              <input id={`llm-model-${s.id}`} className={input} value={s.model} onChange={edit('model')} /></label>
+              <input id={`llm-model-${s.id}`} {...bad('model')} className={input + red('model')} value={s.model} onChange={edit('model')} /></label>
           )}
           <label className={`flex flex-col gap-1 ${s.kind === 'pdf' ? 'md:col-span-2' : ''}`}>
             <span className="text-[13px] text-cream-muted">{t('a.llm.address')}</span>
-            <input id={`llm-url-${s.id}`} className={input} value={s.url} onChange={edit('url')}
+            <input id={`llm-url-${s.id}`} {...bad('url')} className={input + red('url')} value={s.url} onChange={edit('url')}
               placeholder={s.kind === 'rerank' ? 'http://reranker:8000/rerank' : s.defaultUrl || 'http://host:8000/v1'} />
             {s.kind === 'pdf' && <span className="text-[13px] text-cream-muted">{t('a.llm.emptyDeployment')}{s.defaultUrl ? ` (${s.defaultUrl})` : ''}.</span>}
             {s.kind === 'rerank' && <span className="text-[13px] text-cream-muted">{t('a.llm.rerankAddress')}</span>}
@@ -132,7 +139,7 @@ function ServerRow({ st, set, server: s, result, onTest }) {
               <Switch on={s.ownKey} label={t('a.llm.ownKey')} onChange={setOwn} />{t('a.llm.ownKeyLong')}
             </div>
             {s.ownKey && (
-              <input id={`llm-key-${s.id}`} className={input} value={s.key} onChange={edit('key')} autoComplete="off"
+              <input id={`llm-key-${s.id}`} {...bad('key')} className={input + red('key')} value={s.key} onChange={edit('key')} autoComplete="off"
                 placeholder={t('a.llm.ownKeyPlaceholder')} />
             )}
           </div>
@@ -153,7 +160,8 @@ export default function ServersSection({ st, set, results, test }) {
   const t = useT();
   const addServer = () => set((p) => ({ ...p, servers: [...p.servers,
     { id: `new-${Date.now()}`, kind: 'chat', name: t('a.llm.secondChat'), url: '', model: '', ownKey: false, key: '' }] }));
-  const unused = unusedServers(st);
+  // As many as the backend keeps (schemas.LLMConfigRequest.chat_servers).
+  const full = st.servers.filter((s) => s.kind === 'chat' && s.id !== 'main').length >= 20;
   return (
     <Card id="llm-servers" title={t('a.llm.servers')}
       text={t('a.llm.serversText')}
@@ -164,7 +172,7 @@ export default function ServersSection({ st, set, results, test }) {
         {st.servers.map((s) => <ServerRow key={s.id} st={st} set={set} server={s} result={results[s.id]} onTest={() => test(s.id)} />)}
       </div>
       <div className="flex flex-wrap items-center gap-2 text-[13px] text-cream-muted">
-        <button type="button" onClick={addServer} disabled={unused.length > 0}
+        <button type="button" onClick={addServer} disabled={full}
           className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[13px] text-cream-secondary hover:bg-ink-hover hover:text-cream cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
           <Icon name="plus" className="h-3.5 w-3.5" />{t('a.llm.addServer')}</button>
         {t('a.llm.addServerNote')}

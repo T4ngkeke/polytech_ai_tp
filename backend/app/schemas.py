@@ -146,12 +146,28 @@ class UpdateRoleRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class ChatServer(BaseModel):
+    """A chat model server of the admin page other than the main model: the
+    ones that features use and the ones kept in reserve. Only the page reads
+    this list; the slots (agent, vision) say what each feature calls."""
+
+    id: str = Field(..., min_length=1, max_length=64)
+    name: str = Field("", max_length=120)
+    url: str = Field("", max_length=500)
+    model: str = Field("", max_length=200)
+    key: str = Field("", max_length=500)  # empty = the shared key
+
+
 class LLMConfigRequest(BaseModel):
     # Main generation engine. Optional since 2026-11-19 (the page sends only
     # what changed), but never empty when sent.
     base_url: str | None = Field(None, min_length=1)
-    api_key: str | None = Field(None, min_length=1)
+    api_key: str | None = Field(None, min_length=1)  # the shared key of all servers
     model: str | None = Field(None, min_length=1)
+    # The main model's own key; empty = the shared key.
+    main_api_key: str | None = None
+    # The other chat servers of the page (CHAT_SERVERS); None = unchanged.
+    chat_servers: list[ChatServer] | None = Field(None, max_length=20)
 
     # model-routing table. All optional: only provided (non-None) fields
     # are upserted, so a legacy 3-field PUT never wipes the routing config.
@@ -176,7 +192,7 @@ class LLMConfigRequest(BaseModel):
     vlm_model: str | None = None
     # MinerU server of the PDF worker (hot-switched; empty = deployment setting).
     mineru_server_url: str | None = None
-    # Its key; empty = the main model key.
+    # Its key; empty = the shared key.
     mineru_api_key: str | None = None
     # Picture captions at ingest: 'on'/'off', vLLM priority, seconds per document.
     picture_captions: str | None = None
@@ -205,6 +221,8 @@ class LLMConfigResponse(BaseModel):
     base_url: str
     api_key: str
     model: str
+    main_api_key: str = ""
+    chat_servers: list[ChatServer] = Field(default_factory=list)
     # raw stored values — empty means "inherits the main LLM".
     embedding_url: str = ""
     embedding_api_key: str = ""

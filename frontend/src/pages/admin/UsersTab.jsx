@@ -89,14 +89,25 @@ export default function UsersTab() {
   };
 
   // field: 'daily_token_quota' or 'weekly_token_quota' (the daily one is always sent).
-  const handleQuotaChange = async (user, field, value) => {
-    if (Number(value) === user[field]) return;
+  // The box shows the stored value again when the new one is not saved: an empty
+  // box is not 0 (that would stop the user), and a refused value is not kept.
+  const handleQuotaChange = async (user, field, box) => {
+    const text = box.value.trim();
+    const value = Number(text);
+    if (text !== '' && value === user[field]) return;
+    const restore = () => { box.value = user[field]; };
+    if (text === '' || !Number.isInteger(value) || value < 0) {
+      restore();
+      toast.error(t('a.users.badQuota'));
+      return;
+    }
     try {
-      const body = { daily_token_quota: user.daily_token_quota, [field]: Number(value) };
+      const body = { daily_token_quota: user.daily_token_quota, [field]: value };
       const u = await api.put(`/api/admin/users/${user.id}/quota`, body);
       setUsers((p) => p.map((x) => x.id === user.id
         ? { ...x, daily_token_quota: u.daily_token_quota, weekly_token_quota: u.weekly_token_quota } : x));
-    } catch (err) { toast.error(err.message); }
+      toast.success(t('a.users.quotaSaved', { name: user.username }));
+    } catch (err) { restore(); toast.error(err.message); }
   };
 
   const handleRefill = async (user) => {
@@ -214,7 +225,7 @@ export default function UsersTab() {
                       {quotaUnits.map(([field, unitKey]) => (
                         <div key={field} className="flex items-center gap-1.5">
                           <input type="number" defaultValue={u[field]} min={0} step={100000} aria-label={`${u.username} ${t(unitKey)}`}
-                            onBlur={(e) => handleQuotaChange(u, field, e.target.value)}
+                            onBlur={(e) => handleQuotaChange(u, field, e.target)}
                             className="w-28 rounded-lg border border-border-default bg-ink-raised px-2 py-1 text-[13px] text-cream focus:border-cream-muted focus:outline-none" />
                           <span className="text-[12.5px] text-cream-muted">{t(unitKey)}</span>
                         </div>
