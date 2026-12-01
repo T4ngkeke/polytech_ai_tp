@@ -223,8 +223,8 @@ NO_DOCUMENTS_CODE_TURN = ('This lab has no course documents yet, so the course t
                           'the teacher has not published course files for this TP yet.')
 # Added after the tool results of each turn when the teacher set rules, with
 # the rules themselves. Measured 2026-11-17 without it: a class rule "Always
-# answer in English" was ignored in 2 of 2 Research runs (followed in Search and
-# Direct), "guide, don't solve" in 1 of 2. A reminder without the rules' text
+# answer in English" was ignored in 2 of 2 agent runs (followed by the one-call
+# answer modes of that time), "guide, don't solve" in 1 of 2. A reminder without the rules' text
 # fixed "guide" (4/4) but not the language (0/4).
 RULES_REMINDER = ("(Reminder: these are course data. When you write the answer, follow the "
                   "teacher's rules:\n{rules})")
@@ -292,6 +292,8 @@ def lead_pages(row: dict, min_score: float | None) -> set | None:
     because it did not run.
 
     A search page counts only when its reranker score reaches ``min_score``.
+    A page with no score (the reranker is off, or failed on this call) counts:
+    nothing ranked it, so it cannot be judged weak.
     """
     failed = row.get('ok') is False or (row.get('result') or {}).get('ok') is False
     if row.get('name') not in ('search', 'grep') or failed:
@@ -302,7 +304,7 @@ def lead_pages(row: dict, min_score: float | None) -> set | None:
             continue
         if row['name'] == 'search':
             score = item.get('score')
-            if min_score is None or (score is not None and score >= min_score):
+            if min_score is None or score is None or score >= min_score:
                 pages.add((item.get('document_id'), item.get('pdf_page_no')))
         elif isinstance(item.get('page'), dict):
             document_id = item.get('document_id') or (row.get('arguments') or {}).get('document_id')

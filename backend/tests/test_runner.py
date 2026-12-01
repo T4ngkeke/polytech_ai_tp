@@ -630,6 +630,11 @@ def test_lead_pages_count_strong_search_pages_and_grep_pages_only():
         {'document_id': 'a', 'pdf_page_no': 4, 'score': 0.2}]}}
     assert lead_pages(search, 0.5) == {('a', 3)}
     assert lead_pages(search, None) == {('a', 3), ('a', 4)}
+    # No reranker (off, or failed on this call): no score, so every page counts.
+    # Before 2026-12-01 none did, and three searches always got NO_LEAD_TURN.
+    unranked = {'name': 'search', 'result': {'items': [
+        {'document_id': 'a', 'pdf_page_no': 3, 'score': None}, {'document_id': 'a', 'pdf_page_no': 4}]}}
+    assert lead_pages(unranked, 0.5) == {('a', 3), ('a', 4)}
     grep = {'name': 'grep', 'arguments': {'document_id': 'b'},
             'result': {'items': [{'page': {'preview_page_no': 7}}]}}
     assert lead_pages(grep, 0.5) == {('b', 7)}
