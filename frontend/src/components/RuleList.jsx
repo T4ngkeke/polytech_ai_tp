@@ -28,24 +28,11 @@ import {
 } from '../lib/rules';
 import Icon from './Icon';
 import { Switch } from '../pages/student/ui';
-import { t as tr, useT } from '../lib/i18n';
+import undoToast from './undoToast';
+import { useT } from '../lib/i18n';
 
 const MAX_RULES = 30;
 const ONLY_HERE = { class: 't.rl.only.class', lab: 't.rl.only.lab', student: 't.rl.only.student' };
-
-function undoToast(message, undo) {
-  toast((t) => (
-    <span className="flex items-center gap-3">
-      <span>{message}</span>
-      {undo && (
-        <button type="button" className="cursor-pointer font-semibold text-cream underline underline-offset-2"
-          onClick={() => { toast.dismiss(t.id); undo(); }}>
-          {tr('t.undo')}
-        </button>
-      )}
-    </span>
-  ), { duration: 6000 });
-}
 
 const short = (text) => (text.length > 40 ? `${text.slice(0, 40)}…` : text);
 

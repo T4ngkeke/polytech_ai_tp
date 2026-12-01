@@ -153,7 +153,7 @@ This area covers what a teacher does with their classes and labs: classes and st
 | PUT | `/api/teacher/labs/{lab_id}` | Teacher, admin | Renames a lab, or opens or locks it with `is_active`. A locked lab refuses chat. An admin may change any lab. |
 | PUT | `/api/teacher/labs/{lab_id}/features` | Teacher, admin | Body: some of `{upload, web, code, deep}` as `on`, `off` or `inherit` (follow the class). The ones left out keep their choice. Returns the lab with `feature_overrides` (its own choices) and `features` (what students may use there now). |
 | DELETE | `/api/teacher/labs/{lab_id}` | Teacher, admin | Soft-deletes an own lab (an admin: any lab). |
-| GET | `/api/teacher/archive` | Teacher | The teacher's archived classes, and the archived labs of the classes that are not archived (with `class_name`). A class keeps its labs when archived, so they come back with it. |
+| GET | `/api/teacher/archive` | Teacher | The teacher's archived classes (with `lab_count`, the labs that come back with each), and the archived labs of the classes that are not archived (with `class_name`). A class keeps its labs when archived, so they come back with it. |
 | POST | `/api/teacher/classes/{class_id}/restore` | Teacher, admin | Brings an archived class back, with its labs, documents and students. `404` when it is not archived. |
 | POST | `/api/teacher/labs/{lab_id}/restore` | Teacher, admin | Brings an archived lab back. `409 class_archived` when its class is archived: restore the class first. |
 | POST | `/api/teacher/labs/{lab_id}/test-session` | Teacher | Opens a test-drive session (`is_test`) in an own lab. The teacher chats as a preview, without being a member. The session is left out of analytics and of the citation report. |

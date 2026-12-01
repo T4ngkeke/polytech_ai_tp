@@ -13,6 +13,9 @@
  *   children                  — shown between the tree and the footer (student sessions on phones)
  *   loading: bool
  *   onHelp()                  — opens the guided tour (the ? button)
+ *   archive: { classes, labs } — (teacher) archived classes (with lab_count) and labs
+ *                                (with class_name), GET /api/teacher/archive; shown under the tree
+ *   onRestore(kind, item)     — (teacher) restores an archived 'class' or 'lab'
  *
  * ClassNode shape: { id, name, invite_code, labs: LabNode[] }
  * LabNode shape:   { id, name, is_active, is_deleted }
@@ -37,6 +40,8 @@ export default function HierarchicalSidebar({
   onLabAction,
   loading = false,
   onHelp,
+  archive = null,
+  onRestore,
   children,
 }) {
   const t = useT();
@@ -114,6 +119,8 @@ export default function HierarchicalSidebar({
         )}
       </div>
 
+      {archive && <ArchiveSection archive={archive} onRestore={onRestore} />}
+
       {children}
 
       {/* Footer: user row and the buttons */}
@@ -142,6 +149,49 @@ export default function HierarchicalSidebar({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════
+   ARCHIVED (teacher): what "Archive" hid, each with Restore
+   ═══════════════════════════════════════════ */
+
+function ArchiveSection({ archive, onRestore }) {
+  const t = useT();
+  const [open, setOpen] = useState(true);
+  const count = archive.classes.length + archive.labs.length;
+  if (!count) return null;
+  const row = (key, name, note, onClick) => (
+    <div key={key} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-ink-hover">
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[14px] text-cream-secondary">{name}</p>
+        <p className="truncate text-[12px] text-cream-muted">{note}</p>
+      </div>
+      <button type="button" onClick={onClick}
+        className="shrink-0 rounded-full border border-border-default px-2.5 py-0.5 text-[13px] text-cream hover:bg-ink-surface cursor-pointer">
+        {t('t.restore')}
+      </button>
+    </div>
+  );
+  return (
+    <div className="max-h-[45%] shrink-0 overflow-y-auto border-t border-border-subtle px-2 py-1.5">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+        className="flex min-h-9 w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-[13.5px] text-cream-secondary hover:bg-ink-hover cursor-pointer">
+        <span className="flex h-4 w-4 shrink-0 items-center justify-center text-cream-muted">
+          <Icon name="chevronRight" className={`h-3 w-3 transition-transform ${open ? 'rotate-90' : ''}`} />
+        </span>
+        <span className="flex-1">{t('t.sb.archived')}</span>
+        <span className="rounded-full bg-ink-hover px-2 text-[12px] tabular-nums text-cream-muted">{count}</span>
+      </button>
+      {open && (
+        <div className="pb-1">
+          {archive.classes.length > 0 && <p className="px-2 pb-0.5 pt-2 text-[12px] text-cream-muted">{t('t.sb.archivedClasses')}</p>}
+          {archive.classes.map((c) => row(c.id, c.name, t('t.sb.labsComeBack', { n: c.lab_count }), () => onRestore?.('class', c)))}
+          {archive.labs.length > 0 && <p className="px-2 pb-0.5 pt-2 text-[12px] text-cream-muted">{t('t.sb.archivedLabs')}</p>}
+          {archive.labs.map((l) => row(l.id, l.name, l.class_name, () => onRestore?.('lab', l)))}
+        </div>
+      )}
     </div>
   );
 }

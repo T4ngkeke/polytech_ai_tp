@@ -19,7 +19,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.auth import require_teacher
@@ -332,15 +332,20 @@ async def list_archive(
     teacher: User = Depends(require_teacher),
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict:
-    """The teacher's archived classes, and the archived labs of the classes
-    that are not archived (a lab of an archived class comes back with it)."""
+    """The teacher's archived classes, each with the number of labs that come
+    back with it, and the archived labs of the classes that are not archived."""
     classes = (await db.scalars(select(Class).where(
         Class.teacher_id == teacher.id, Class.is_deleted.is_(True)).order_by(Class.name))).all()
+    lab_counts = dict((await db.execute(
+        select(Lab.class_id, func.count(Lab.id)).where(
+            Lab.class_id.in_([c.id for c in classes]), Lab.is_deleted.is_(False))
+        .group_by(Lab.class_id))).all()) if classes else {}
     rows = (await db.execute(select(Lab, Class.name).join(Class, Class.id == Lab.class_id).where(
         Class.teacher_id == teacher.id, Class.is_deleted.is_(False), Lab.is_deleted.is_(True))
         .order_by(Class.name, Lab.name))).all()
     return {
-        "classes": [ClassResponse.model_validate(c) for c in classes],
+        "classes": [{**ClassResponse.model_validate(c).model_dump(mode="json"), "lab_count": lab_counts.get(c.id, 0)}
+                    for c in classes],
         "labs": [{**LabResponse.model_validate(lab).model_dump(mode="json"), "class_name": name}
                  for lab, name in rows],
     }

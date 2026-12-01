@@ -556,7 +556,7 @@ class TestArchive:
         assert (await teacher_client.delete(f"/api/teacher/classes/{cid}")).status_code == 204
         archive = (await teacher_client.get("/api/teacher/archive")).json()
         # Its lab is not listed alone: it comes back with the class.
-        assert [c["id"] for c in archive["classes"]] == [str(cid)] and archive["labs"] == []
+        assert [(c["id"], c["lab_count"]) for c in archive["classes"]] == [(str(cid), 1)] and archive["labs"] == []
         assert (await teacher_client.post(f"/api/teacher/classes/{cid}/restore")).status_code == 200
         assert [c["id"] for c in (await teacher_client.get("/api/teacher/classes")).json()] == [str(cid)]
         assert [l["id"] for l in (await teacher_client.get(f"/api/teacher/classes/{cid}/labs")).json()] == [str(lid)]

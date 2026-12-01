@@ -18,6 +18,7 @@ import Tour from '../components/Tour';
 import { teacherTour } from './teacher/tour';
 import { tourButtons } from './student/tour';
 import Icon from '../components/Icon';
+import undoToast from '../components/undoToast';
 import { EmptyState, Breadcrumb, SimpleModal } from './teacher/shared';
 import StudentsPanel from './teacher/StudentsPanel';
 import RulesPanel from './teacher/RulesPanel';
@@ -90,6 +91,11 @@ export default function Teacher() {
   }, [t]);
 
   useEffect(() => { loadClasses(); }, [loadClasses]);
+
+  // What "Archive" hid (GET /api/teacher/archive), shown under the tree with Restore.
+  const [archive, setArchive] = useState(null);
+  const loadArchive = useCallback(() => api.get('/api/teacher/archive').then(setArchive).catch(() => {}), []);
+  useEffect(() => { loadArchive(); }, [loadArchive]);
 
   // ── Select lab from sidebar ──
   const handleSelectLab = useCallback((labId, classId) => {
@@ -215,7 +221,29 @@ export default function Teacher() {
     } else if (action === 'delete') setArchiving({ kind: 'lab', item: lab });
   };
 
-  // Confirmed in the row under the top bar (no browser dialog).
+  // Restore an archived class (with its labs) or lab, and put it back in the tree where it was.
+  const newestFirst = (a, b) => new Date(b.created_at) - new Date(a.created_at);
+  const restore = async (kind, item) => {
+    try {
+      if (kind === 'class') {
+        const c = await api.post(`/api/teacher/classes/${item.id}/restore`);
+        const labs = await api.get(`/api/teacher/classes/${c.id}/labs`).catch(() => []);
+        setClasses((prev) => [...prev.filter((x) => x.id !== c.id), { ...c, labs }].sort(newestFirst));
+      } else {
+        const lab = await api.post(`/api/teacher/labs/${item.id}/restore`);
+        const withLab = (c) => (c?.id !== lab.class_id ? c
+          : { ...c, labs: [...(c.labs || []).filter((l) => l.id !== lab.id), lab].sort(newestFirst) });
+        setClasses((prev) => prev.map(withLab));
+        setSelectedClass(withLab);  // the open class's Settings lists its labs
+      }
+      toast.success(t('t.toast.restored', { name: item.name }));
+    } catch (err) {
+      toast.error(err.message === 'class_archived' ? t('t.err.classArchived') : err.message);
+    }
+    loadArchive();
+  };
+
+  // Confirmed in the row under the top bar (no browser dialog); Undo restores it.
   const confirmArchive = async () => {
     const { kind, item } = archiving;
     setArchiving(null);
@@ -224,14 +252,17 @@ export default function Teacher() {
         await api.delete(`/api/teacher/classes/${item.id}`);
         setClasses((prev) => prev.filter((c) => c.id !== item.id));
         if (selectedClass?.id === item.id) { setSelectedClass(null); setSelectedLab(null); }
-        toast.success(t('t.toast.classArchived'));
+        undoToast(t('t.toast.classArchived', { name: item.name }), () => restore('class', item));
       } else {
         await api.delete(`/api/teacher/labs/${item.id}`);
-        setClasses((prev) => prev.map((c) => ({ ...c, labs: c.labs?.filter((l) => l.id !== item.id) })));
+        const withoutLab = (c) => (c ? { ...c, labs: c.labs?.filter((l) => l.id !== item.id) } : c);
+        setClasses((prev) => prev.map(withoutLab));
+        setSelectedClass(withoutLab);
         if (selectedLab?.id === item.id) setSelectedLab(null);
-        toast.success(t('t.toast.labArchived'));
+        undoToast(t('t.toast.labArchived', { name: item.name }), () => restore('lab', item));
       }
     } catch (err) { toast.error(err.message); }
+    loadArchive();
   };
 
   const handleRenameClass = async () => {
@@ -297,6 +328,8 @@ export default function Teacher() {
           onLabAction={handleLabAction}
           loading={loading}
           onHelp={() => setTourOpen(true)}
+          archive={archive}
+          onRestore={restore}
         />
       </div>
 
