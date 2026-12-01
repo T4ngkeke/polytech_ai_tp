@@ -538,6 +538,51 @@ class TestSoftDeleteLab:
         assert resp.status_code == 404
 
 
+class TestArchive:
+    async def test_an_archived_lab_is_listed_and_restored(self, teacher_client, seed_data):
+        lid = str(seed_data["lab"].id)
+        assert (await teacher_client.delete(f"/api/teacher/labs/{lid}")).status_code == 204
+        archive = (await teacher_client.get("/api/teacher/archive")).json()
+        assert archive["classes"] == []
+        assert [(l["id"], l["class_name"]) for l in archive["labs"]] == [(lid, "Test Class")]
+        resp = await teacher_client.post(f"/api/teacher/labs/{lid}/restore")
+        assert resp.status_code == 200 and resp.json()["is_deleted"] is False
+        labs = (await teacher_client.get(f"/api/teacher/classes/{seed_data['class'].id}/labs")).json()
+        assert [l["id"] for l in labs] == [lid]
+        assert (await teacher_client.get("/api/teacher/archive")).json() == {"classes": [], "labs": []}
+
+    async def test_a_class_comes_back_with_its_labs(self, teacher_client, seed_data):
+        cid, lid = seed_data["class"].id, seed_data["lab"].id
+        assert (await teacher_client.delete(f"/api/teacher/classes/{cid}")).status_code == 204
+        archive = (await teacher_client.get("/api/teacher/archive")).json()
+        # Its lab is not listed alone: it comes back with the class.
+        assert [c["id"] for c in archive["classes"]] == [str(cid)] and archive["labs"] == []
+        assert (await teacher_client.post(f"/api/teacher/classes/{cid}/restore")).status_code == 200
+        assert [c["id"] for c in (await teacher_client.get("/api/teacher/classes")).json()] == [str(cid)]
+        assert [l["id"] for l in (await teacher_client.get(f"/api/teacher/classes/{cid}/labs")).json()] == [str(lid)]
+
+    async def test_a_lab_of_an_archived_class_waits_for_the_class(self, teacher_client, seed_data, db_session):
+        lab, cls = seed_data["lab"], seed_data["class"]
+        lab.is_deleted = True
+        cls.is_deleted = True
+        await db_session.commit()
+        resp = await teacher_client.post(f"/api/teacher/labs/{lab.id}/restore")
+        assert resp.status_code == 409 and resp.json()["detail"] == "class_archived"
+
+    async def test_restore_needs_an_archived_item_of_ones_own(self, teacher_client, seed_data, db_session):
+        # Not archived: nothing to restore.
+        assert (await teacher_client.post(f"/api/teacher/classes/{seed_data['class'].id}/restore")).status_code == 404
+        # Another teacher's archived class.
+        other = make_user(role=UserRole.teacher, username="teacher2")
+        db_session.add(other)
+        await db_session.flush()
+        theirs = Class(name="Theirs", teacher_id=other.id, invite_code="ZZZ999", is_deleted=True)
+        db_session.add(theirs)
+        await db_session.commit()
+        assert (await teacher_client.post(f"/api/teacher/classes/{theirs.id}/restore")).status_code == 403
+        assert (await teacher_client.get("/api/teacher/archive")).json()["classes"] == []
+
+
 class TestSkillPresets:
     async def test_create_list_update_delete_preset(self, teacher_client):
         created = await teacher_client.post("/api/teacher/skill-presets",

@@ -4,7 +4,7 @@ routers/teacher.py — Teacher endpoints for classes and labs.
 All DB/business logic is delegated to the services/ layer.
 This router only: (1) authenticates, (2) verifies ownership, (3) calls service, (4) returns response.
 
-Here: classes and labs (create, list, rename, lock, delete), invite codes, exam
+Here: classes and labs (create, list, rename, lock, archive and restore), invite codes, exam
 mode and exam files, the Analytics tab, the test drive. An admin may use the
 list, analytics, lock and delete routes on any class (teacher_access).
 The other teacher routes, all under /api/teacher too:
@@ -18,13 +18,13 @@ documentation/API.md lists every endpoint.
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.auth import require_teacher
 from backend.app.database import get_db
-from backend.app.models import Class, Document, Lab, User
+from backend.app.models import Class, Document, Lab, User, UserRole
 from backend.app.routers.teacher_access import (
     _class_access, _lab_access, _verify_class_ownership,
 )
@@ -318,6 +318,75 @@ async def soft_delete_lab(
     lab = await _lab_access(db, lab_id, teacher)
     await lab_service.soft_delete_lab(db, lab)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ===================================================================
+# Archive: GET /api/teacher/archive, POST .../classes|labs/{id}/restore
+# ===================================================================
+# "Archive" (the DELETE routes above) only sets is_deleted. A class keeps its
+# labs as they were, so restoring the class brings them back with it.
+
+
+@router.get("/archive")
+async def list_archive(
+    teacher: User = Depends(require_teacher),
+    db: AsyncSession = Depends(get_db, scope="function"),
+) -> dict:
+    """The teacher's archived classes, and the archived labs of the classes
+    that are not archived (a lab of an archived class comes back with it)."""
+    classes = (await db.scalars(select(Class).where(
+        Class.teacher_id == teacher.id, Class.is_deleted.is_(True)).order_by(Class.name))).all()
+    rows = (await db.execute(select(Lab, Class.name).join(Class, Class.id == Lab.class_id).where(
+        Class.teacher_id == teacher.id, Class.is_deleted.is_(False), Lab.is_deleted.is_(True))
+        .order_by(Class.name, Lab.name))).all()
+    return {
+        "classes": [ClassResponse.model_validate(c) for c in classes],
+        "labs": [{**LabResponse.model_validate(lab).model_dump(mode="json"), "class_name": name}
+                 for lab, name in rows],
+    }
+
+
+async def _archived(db: AsyncSession, model, item_id: uuid.UUID, teacher: User, class_id_of):
+    """An archived class or lab of this teacher (or any, for an admin): 404 otherwise."""
+    item = await db.scalar(select(model).where(model.id == item_id, model.is_deleted.is_(True)))
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not in the archive")
+    if teacher.role != UserRole.admin:
+        owner = await db.scalar(select(Class.teacher_id).where(Class.id == class_id_of(item)))
+        if owner != teacher.id:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Not authorized")
+    return item
+
+
+@router.post("/classes/{class_id}/restore", response_model=ClassResponse)
+async def restore_class(
+    class_id: uuid.UUID,
+    teacher: User = Depends(require_teacher),
+    db: AsyncSession = Depends(get_db, scope="function"),
+) -> ClassResponse:
+    """Bring an archived class back, with its labs, documents and students."""
+    cls = await _archived(db, Class, class_id, teacher, lambda c: c.id)
+    cls.is_deleted = False
+    await db.commit()
+    await db.refresh(cls)
+    return ClassResponse.model_validate(cls)
+
+
+@router.post("/labs/{lab_id}/restore", response_model=LabResponse)
+async def restore_lab(
+    lab_id: uuid.UUID,
+    teacher: User = Depends(require_teacher),
+    db: AsyncSession = Depends(get_db, scope="function"),
+) -> LabResponse:
+    """Bring an archived lab back. 409 class_archived when its class is
+    archived too: restore the class first."""
+    lab = await _archived(db, Lab, lab_id, teacher, lambda l: l.class_id)
+    if await db.scalar(select(Class.is_deleted).where(Class.id == lab.class_id)):
+        raise HTTPException(status.HTTP_409_CONFLICT, "class_archived")
+    lab.is_deleted = False
+    await db.commit()
+    await db.refresh(lab)
+    return (await feature_service.fill_effective(db, [LabResponse.model_validate(lab)]))[0]
 
 
 # ===================================================================
