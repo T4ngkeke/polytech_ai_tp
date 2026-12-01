@@ -749,7 +749,8 @@ class Message(Base):
     )
     # [M4-E] An answer that is a question back (ask_student): {question, options}.
     clarification: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    # The answer mode of an assistant answer: direct, search or research (NULL: older answers).
+    # History only, no longer written (2026-12-01): the answer mode of an answer
+    # from the time of the three modes, direct, search or research; NULL after.
     answer_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # What the student attached to this question: [{kind, id, name}], kind
     # 'file' (chat_files), 'document' (a course file) or 'session' (an earlier chat).
@@ -1276,8 +1277,8 @@ class AgentRun(Base):
     user_message_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), ForeignKey('messages.id', ondelete='SET NULL'))
     assistant_message_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), ForeignKey('messages.id', ondelete='SET NULL'))
     stop_reason: Mapped[str | None] = mapped_column(String(64))
-    # The mode the run answered in: research; runs before 2026-11-26, when
-    # there were three modes, may say direct or search.
+    # History only, no longer written (2026-12-01): the answer mode of a run
+    # from the time of the three modes, direct, search or research; NULL after.
     mode: Mapped[str | None] = mapped_column(String(16))
     settlement_status: Mapped[str] = mapped_column(String(16), nullable=False, default='open')
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)

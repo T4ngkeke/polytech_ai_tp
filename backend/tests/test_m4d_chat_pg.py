@@ -417,7 +417,7 @@ async def test_research_history_capped_and_quota_error(pg_session, tmp_path, mon
             run = await db.scalar(select(AgentRun).where(AgentRun.session_id == chat.id,
                                                           AgentRun.question == 'Encore ?'))
             await db.refresh(run)
-            assert run.status == 'finished' and run.mode == 'research'
+            assert run.status == 'finished'
             after = (await client.get('/api/student/usage')).json()
             assert after['used'] > after['limit'] and after['blocked'] == 'day'
             refused = await client.post('/api/chat/stream', json={
@@ -711,14 +711,14 @@ async def test_exam_mode_without_allowed_files_answers_without_tools(pg_session,
             # An old page may still send a mode: it is ignored.
             stream = events((await client.post('/api/chat/stream', json={
                 'session_id': str(chat.id), 'message': 'Définition θ₁', 'mode': 'research'})).text)
-            assert ('status', {'route': 'agent', 'phase': 'thinking', 'exam_mode': True}) in stream
+            assert ('status', {'phase': 'thinking', 'exam_mode': True}) in stream
             # One answer call without any tool (then the conversation title).
             assert [c['purpose'] for c in calls] == ['answer', 'title'] and calls[0]['tools'] is None
             assert 'exam mode' in calls[0]['messages'][-1]['content']
             # The TP file is not allowed in the exam: not even its name is given.
             assert doc.filename not in calls[0]['messages'][0]['content']
             run = await db.scalar(select(AgentRun).where(AgentRun.session_id == chat.id))
-            assert run.stop_reason == 'exam_no_files' and run.mode == 'research'
+            assert run.stop_reason == 'exam_no_files'
             classes = (await client.get('/api/student/classes')).json()
             assert classes[0]['exam_mode'] is True
             labs = (await client.get(f"/api/student/classes/{doc.class_id}/labs")).json()
@@ -753,7 +753,7 @@ async def test_exam_mode_searches_only_the_files_the_teacher_allowed(pg_session,
             stream = events((await client.post('/api/chat/stream', json={
                 'session_id': str(chat.id), 'message': 'Définition θ₁'})).text)
             # The course tools work, inside the allowed file, with the exam note.
-            assert ('status', {'route': 'agent', 'phase': 'thinking', 'exam_mode': True}) in stream
+            assert ('status', {'phase': 'thinking', 'exam_mode': True}) in stream
             assert calls[0]['purpose'] == 'agent' and calls[0]['tools']
             assert ('token', 'Voir [E1].') in stream
             assert '[EXAM MODE]' in calls[0]['messages'][0]['content']

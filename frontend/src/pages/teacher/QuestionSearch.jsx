@@ -48,7 +48,7 @@ export default function QuestionSearch({ labId, onOpenConversation }) {
                   <span>{relativeTime(lang, item.created_at)}</span>
                   {item.cited
                     ? <span className="rounded bg-cyan/10 px-1.5 text-cyan">{t('audit.cited')}</span>
-                    : item.answer_mode && <span className="rounded bg-warn-soft px-1.5 text-gold">{t('audit.notCited')}</span>}
+                    : item.answered && <span className="rounded bg-warn-soft px-1.5 text-gold">{t('audit.notCited')}</span>}
                   {item.session_deleted && <span className="rounded bg-ink-surface px-1.5">{t('audit.deleted')}</span>}
                   {item.replaced && <span className="rounded bg-warn-soft px-1.5 text-gold">{t('audit.replaced')}</span>}
                 </div>

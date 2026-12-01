@@ -157,7 +157,7 @@ Built and tested with MinerU's text as the description source; kept and reused:
   "content_description"`), accepted by the publish check and the search tool.
 - The unchecked mark (`description_from_reader` in the block structure,
   `description_checked()`), dropped by any teacher change.
-- Agent text for unchecked descriptions in search, read and Search mode.
+- Agent text for unchecked descriptions in search and read.
 
 To change: the description source becomes the caption step above; MinerU's
 picture text is no longer indexed (it stays in the block structure as raw

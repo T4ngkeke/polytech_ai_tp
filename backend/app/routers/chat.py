@@ -118,7 +118,7 @@ def _research_frames(items):
         if isinstance(item, tuple):
             frames.append("event: draft_reset\ndata: {}\n\n")
         elif item is not None:
-            frames.append(f"event: status\ndata: {json.dumps({'route': 'agent', 'phase': item})}\n\n")
+            frames.append(f"event: status\ndata: {json.dumps({'phase': item})}\n\n")
     return frames
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -417,7 +417,7 @@ async def chat_stream(
                                            server=(agent_code.ServerPython(settings.PYTHON_RUNNER_URL)
                                                    if settings.PYTHON_RUNNER_URL else None),
                                            save_image=save_code_image) if run_code else None)
-        yield f"event: status\ndata: {json.dumps({'route': 'agent', 'phase': 'thinking', 'exam_mode': exam_mode})}\n\n"
+        yield f"event: status\ndata: {json.dumps({'phase': 'thinking', 'exam_mode': exam_mode})}\n\n"
         preparing = asyncio.create_task(prepare())
         try:
             while not preparing.done():

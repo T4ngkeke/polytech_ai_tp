@@ -33,12 +33,12 @@ async def _lab(db):
     return teacher, ana, ben, lab, doc
 
 
-async def _exchange(db, session, question, *, mode="search", down=False):
+async def _exchange(db, session, question, *, down=False):
     asked = Message(id=uuid.uuid4(), session_id=session.id, sender=SenderType.user, content=question)
     db.add(asked)
     await db.flush()
     answer = Message(id=uuid.uuid4(), session_id=session.id, sender=SenderType.llm, content="…",
-                     answer_mode=mode, feedback=MessageFeedback.down if down else None)
+                     feedback=MessageFeedback.down if down else None)
     db.add(answer)
     await db.flush()
     return asked, answer
@@ -54,7 +54,7 @@ async def _activity(db):
     db.add(MessageCitation(message_id=cited.id, label="E1", document_id=doc.id, revision_id=uuid.uuid4(),
                            page_id=uuid.uuid4(), pdf_page_no=12, origin="text"))
     await _exchange(db, s1, "et GROUP BY ça sert à quoi pour les groupes ?", down=True)
-    asked, _ = await _exchange(db, s2, "comment faire une jointure naturelle", mode="research")
+    asked, _ = await _exchange(db, s2, "comment faire une jointure naturelle")
     db.add(AgentRun(user_id=ben.id, session_id=s2.id, client_request_id="r", question=asked.content,
                     status="finished", stop_reason="budget_exhausted", user_message_id=asked.id))
     await _exchange(db, drive, "test drive question")

@@ -122,8 +122,9 @@ async def get_active_rule_texts(
 
 
 # Which rule wins when two contradict. Without it the model chose silently and
-# not the same way in every mode (rule test, 2026-11-16): a lab "long" won over
-# a class "short", but a student "may receive programs" won in Direct only.
+# not the same way every time (rule test, 2026-11-16, in the three answer modes
+# of that time): a lab "long" won over a class "short", but a student "may
+# receive programs" won in one mode only.
 # The more specific level wins: a teacher sets a student or lab rule on purpose
 # as an exception to the class.
 RULES_PRECEDENCE = (

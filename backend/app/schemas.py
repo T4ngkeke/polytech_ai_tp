@@ -350,7 +350,8 @@ class LabResponse(BaseModel):
     is_deleted: bool
     is_active: bool
     created_at: datetime
-    # For students, in a class in exam mode: files they may still search (0: Direct only).
+    # For students, in a class in exam mode: files they may still search
+    # (0: the assistant answers without the course).
     exam_files: int = 0
     # This lab's own choices ('on', 'off', 'inherit'), and what students may
     # use here now (class switches, these choices and exam mode together).
@@ -611,9 +612,6 @@ class MessageResponse(BaseModel):
     citations: list[dict] = []
     # A question back to the student: {"question": ..., "options": [...]}.
     clarification: dict | None = None
-    # research; older answers may say direct or search (the three modes ended
-    # 2026-11-26); None for answers written before 2026-10-15.
-    answer_mode: str | None = None
     # A student question's attachments: [{kind, id, name}].
     attachments: list[dict] | None = None
     # Versions: the first question of the group, and when this one was replaced.

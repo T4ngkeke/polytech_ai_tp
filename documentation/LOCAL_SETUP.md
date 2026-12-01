@@ -113,10 +113,10 @@ A working home page and health check only show that the website is available. To
 
 1. With the teacher account, upload a small PDF in a lab course.
 2. Wait until the document is published. The document is published automatically after every page has been read.
-3. With a student account, ask a question that can only be answered by reading this PDF. Choose Search or Research mode.
+3. With a student account, ask a question that can only be answered by reading this PDF.
 4. Check that the answer cites the right pages.
 
-A new class is in exam mode by default, which has only Direct mode. To try Search and Research, first turn off exam mode in the class settings.
+New classes start with exam mode off (`NEW_CLASS_EXAM_MODE`). In exam mode the assistant reads only the files the teacher allowed, and answers without the course when none is allowed. To try it, turn off exam mode in the class settings, or allow the file there.
 
 ## Tests
 

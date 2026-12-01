@@ -34,7 +34,7 @@ ACCEPT = ROOT / 'documentation/ingestion-agent-acceptance/m4-agent'
 BENCHMARKS = {'v2': ACCEPT / '2026-10-05-benchmark-v2', 'v3': ACCEPT / '2026-10-05-benchmark-v3',
               'v4': ACCEPT / '2026-10-06-benchmark-v4'}
 RECALL_K = 20                      # each leg, as hybrid_search
-CUTS = (1, 3, 6, 10)               # 6: research default top_k; 10: Search mode
+CUTS = (1, 3, 6, 10)               # 6: the search tool's default top_k; 10: its old Search mode
 
 
 def load_questions() -> list[dict]:

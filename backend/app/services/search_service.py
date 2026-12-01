@@ -80,7 +80,7 @@ async def student_search(db, user_id: uuid.UUID, query: str, limit: int = 20) ->
 
 async def lab_question_search(db, lab_id: uuid.UUID, query: str, limit: int = 50) -> dict:
     """Students' questions in a lab that contain the query, newest first, with
-    how each was answered (the answer mode, and whether it cites the course)."""
+    whether each was answered, and whether the answer cites the course."""
     where = (Session.lab_id == lab_id, Session.is_test.is_(False),
              Message.sender == SenderType.user, Message.content.ilike(_pattern(query), escape='\\'))
     total, students = (await db.execute(
@@ -94,12 +94,15 @@ async def lab_question_search(db, lab_id: uuid.UUID, query: str, limit: int = 50
     question_ids = [row[0] for row in rows]
     answers: dict[uuid.UUID, tuple] = {}
     if question_ids:
-        runs = (await db.execute(select(AgentRun.user_message_id, AgentRun.assistant_message_id, AgentRun.mode)
+        runs = (await db.execute(select(AgentRun.user_message_id, AgentRun.assistant_message_id)
                                  .where(AgentRun.user_message_id.in_(question_ids)))).all()
         answer_ids = [run[1] for run in runs if run[1]]
         cited = set((await db.scalars(select(MessageCitation.message_id).distinct()
                                       .where(MessageCitation.message_id.in_(answer_ids)))).all()) if answer_ids else set()
-        answers = {run[0]: (run[2], run[1] in cited) for run in runs}
+        # A question may have had several runs (one failed, then a retry): answered if any was.
+        for question_id, answer_id in runs:
+            was = answers.get(question_id, (False, False))
+            answers[question_id] = (was[0] or answer_id is not None, was[1] or answer_id in cited)
     return {
         'total': total or 0,
         'students': students or 0,
@@ -109,7 +112,7 @@ async def lab_question_search(db, lab_id: uuid.UUID, query: str, limit: int = 50
             'created_at': created, 'session_deleted': deleted,
             # A version the student replaced (edit, ask again): kept for the audit.
             'replaced': replaced_at is not None,
-            'answer_mode': answers.get(mid, (None, False))[0],
+            'answered': answers.get(mid, (False, False))[0],
             'cited': answers.get(mid, (None, False))[1],
         } for mid, content, created, sid, deleted, uid, name, replaced_at in rows],
     }

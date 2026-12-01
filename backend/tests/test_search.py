@@ -55,7 +55,7 @@ async def seed(db_session: AsyncSession) -> dict:
     ])
     await db_session.flush()
     db_session.add(AgentRun(user_id=hugo.id, session_id=s3.id, client_request_id='r1', question=q3.content,
-                            status='finished', user_message_id=q3.id, assistant_message_id=a3.id, mode='research'))
+                            status='finished', user_message_id=q3.id, assistant_message_id=a3.id))
     db_session.add(MessageCitation(message_id=a3.id, label='E1', document_id=uuid.uuid4(), revision_id=uuid.uuid4(),
                                    page_id=uuid.uuid4(), pdf_page_no=7, origin='research'))
     await db_session.commit()
@@ -90,8 +90,9 @@ async def test_a_teacher_searches_the_questions_of_a_lab(db_session, seed):
     # Questions only (not answers), deleted sessions included, test drive and other labs left out.
     assert out['total'] == 2 and out['students'] == 2
     first, second = out['items']
-    assert (first['student_name'], first['cited'], first['answer_mode']) == ('hugo', True, 'research')
-    assert (second['student_name'], second['session_deleted'], second['cited']) == ('lea', True, False)
+    assert (first['student_name'], first['answered'], first['cited']) == ('hugo', True, True)
+    # No run answered it (only an older message in the session): not "not cited" either.
+    assert (second['student_name'], second['session_deleted'], second['answered'], second['cited']) == ('lea', True, False, False)
 
 
 @pytest.mark.asyncio

@@ -2,8 +2,9 @@
 end of the last user message.
 
 With long French course pages in the prompt, the model often answered an
-English question in French (measured 2026-11-16: Search 24/35 and Direct 29/35
-English answers to 7 English questions, five runs each). "Answer in the
+English question in French (measured 2026-11-16, in the two one-call answer
+modes of that time: 24/35 and 29/35 English answers to 7 English questions,
+five runs each). "Answer in the
 student's language" in the system message is too far from the answer. One
 explicit sentence at the end of the last user message fixes the language.
 
@@ -12,7 +13,7 @@ French and English words sent German questions to English or French, and
 other languages to French. A separate small call, which sees only the
 student's messages and the teacher's rules and no course text, names the
 language; the sentence then names it. Measured 2026-11-18 (2 TPs of 19k and
-57k characters, Search, Direct, Research, 140 answers in en/fr/de/es/zh):
+57k characters, the three answer modes of that time, 140 answers in en/fr/de/es/zh):
 word lists 2/28 German and 0/14 Spanish; one generic sentence without a
 language name 42/56 English (short English questions drifted to French);
 the small call 140/140.

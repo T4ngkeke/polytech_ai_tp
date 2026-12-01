@@ -173,7 +173,7 @@ def handler(role):
             route.fulfill(json={'id': role, 'username': role, 'role': role, 'tour_seen_at': '2026-11-09T00:00:00Z'})
         elif path == '/api/chat/stream':
             route.fulfill(content_type='text/event-stream', body=(
-                'event: status\ndata: {"route": "agent", "phase": "thinking", "mode": "research"}\n\n'
+                'event: status\ndata: {"phase": "thinking"}\n\n'
                 + ''.join(f'event: draft\ndata: {json.dumps(part + chr(10) + chr(10))}\n\n'
                           for part in LONG_REPLY.split('\n\n'))
                 + f'data: {json.dumps(LONG_REPLY)}\n\n'

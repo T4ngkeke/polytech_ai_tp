@@ -37,7 +37,7 @@ export function interpretStreamEvent(ev) {
     case 'status': {
       // examMode: whether the class is in exam mode now (the page reloads its classes when it changed).
       const parsed = safeParse(ev.data);
-      return { type: 'status', route: parsed?.route ?? null, phase: parsed?.phase ?? null,
+      return { type: 'status', phase: parsed?.phase ?? null,
         examMode: parsed?.exam_mode === true };
     }
     case 'done': {

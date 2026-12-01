@@ -3,20 +3,20 @@ import assert from 'node:assert/strict';
 
 import { interpretStreamEvent, openStream, streamRefusal } from './streamEvents.js';
 
-// The chat SSE stream opens with `event: status\ndata: {"route": ...}` before any
+// The chat SSE stream opens with `event: status\ndata: {"phase": ...}` before any
 // token. It must be recognised as a status event, NEVER appended as a content
-// token — otherwise `content + JSON.parse('{"route":"rag"}')` renders the
+// token — otherwise `content + JSON.parse('{"phase":"thinking"}')` renders the
 // literal string "[object Object]" at the head of every assistant reply.
 test('a status event is classified as status, not a token', () => {
-  const action = interpretStreamEvent({ event: 'status', data: '{"route": "rag"}' });
+  const action = interpretStreamEvent({ event: 'status', data: '{"phase": "thinking"}' });
   assert.equal(action.type, 'status');
-  assert.equal(action.route, 'rag');
+  assert.equal(action.phase, 'thinking');
 });
 
-test('status with a null route does not become a token', () => {
-  const action = interpretStreamEvent({ event: 'status', data: '{"route": null}' });
+test('status with no phase does not become a token', () => {
+  const action = interpretStreamEvent({ event: 'status', data: '{"phase": null}' });
   assert.equal(action.type, 'status');
-  assert.equal(action.route, null);
+  assert.equal(action.phase, null);
 });
 
 test('a content token frame (no event name) decodes the JSON-encoded string', () => {
@@ -58,9 +58,9 @@ test('a new conversation receives its title after done; a bad title is ignored',
 });
 
 test('a research status carries its phase; done carries the saved message id', () => {
-  const status = interpretStreamEvent({ event: 'status', data: '{"route": "agent", "phase": "reading"}' });
+  const status = interpretStreamEvent({ event: 'status', data: '{"phase": "reading"}' });
   assert.equal(status.phase, 'reading');
-  assert.equal(interpretStreamEvent({ event: 'status', data: '{"route": "rag"}' }).phase, null);
+  assert.equal(interpretStreamEvent({ event: 'status', data: '{}' }).phase, null);
   const done = interpretStreamEvent({ event: 'done', data: '{"message_id": "m-1", "user_message_id": "u-1"}' });
   assert.equal(done.messageId, 'm-1');
   assert.equal(done.userMessageId, 'u-1');
@@ -82,9 +82,9 @@ test('a question back carries its string options, never as a token', () => {
 
 test('a status says whether the class is in exam mode', () => {
   const action = interpretStreamEvent({ event: 'status',
-    data: '{"route": "agent", "phase": "thinking", "exam_mode": true}' });
+    data: '{"phase": "thinking", "exam_mode": true}' });
   assert.equal(action.examMode, true);
-  const older = interpretStreamEvent({ event: 'status', data: '{"route": "agent"}' });
+  const older = interpretStreamEvent({ event: 'status', data: '{"phase": "thinking"}' });
   assert.equal(older.examMode, false);
 });
 

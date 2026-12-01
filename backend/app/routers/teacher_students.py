@@ -80,7 +80,7 @@ async def search_lab_questions(
     """The students' questions in this lab that contain ``q`` (case-insensitive),
     newest first: ``{total, students, items}``. Each item has the student, the
     session (``session_deleted`` when the student deleted it; the audit still
-    shows it), the answer mode and whether the answer cites the course.
+    shows it), whether it was answered and whether the answer cites the course.
     Teacher test sessions are left out. Its teacher, or an admin."""
     await _lab_access(db, lab_id, teacher)
     return await search_service.lab_question_search(db, lab_id, q.strip())

@@ -79,7 +79,7 @@ class ResearchRuns:
         self.session_factory = session_factory
 
     async def begin_run(self, *, scope: ResearchScope, question: str,
-                        client_request_id: str, mode: str | None = None,
+                        client_request_id: str,
                         attachments: list[dict] | None = None,
                         version: tuple[uuid.UUID, list[uuid.UUID]] | None = None,
                         stale_after: float = STALE_RUN_SECONDS) -> StartOutcome:
@@ -110,7 +110,7 @@ class ResearchRuns:
                     await db.flush()
                 values = dict(id=scope.run_id, user_id=scope.user_id,
                     session_id=scope.session_id, client_request_id=client_request_id,
-                    question=question, status='running', settlement_status='open', mode=mode,
+                    question=question, status='running', settlement_status='open',
                     snapshot_map={str(k): str(v) for k, v in scope.snapshot_revisions.items()},
                     started_at=_utcnow())
                 dialect_insert = pg_insert if db.bind.dialect.name == 'postgresql' else sqlite_insert
@@ -289,7 +289,7 @@ class ResearchRuns:
                     completion_tokens=completion_tokens,
                     total_tokens=prompt_tokens + completion_tokens,
                     billed_tokens=billed_tokens, clarification=result.clarification,
-                    answer_mode=result.mode, course_use=course_use(result), tasks=result.tasks,
+                    course_use=course_use(result), tasks=result.tasks,
                     web_sources=result.web_sources, code_runs=result.code_runs)
                 db.add(assistant)
                 await db.flush()
@@ -325,7 +325,6 @@ class ResearchRuns:
                     'user_message_id': str(run.user_message_id) if run.user_message_id else None,
                     'answer': answer.content if answer else None, 'citations': citations,
                     'clarification': answer.clarification if answer else None,
-                    'mode': answer.answer_mode if answer else None,
                     'course_use': answer.course_use if answer else None,
                     'tasks': answer.tasks if answer else None,
                     'web_sources': answer.web_sources if answer else None,

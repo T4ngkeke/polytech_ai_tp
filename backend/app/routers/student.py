@@ -165,7 +165,7 @@ async def list_labs_for_class(
     )
     labs = result.scalars().all()
     out = await feature_service.fill_effective(db, [LabResponse.model_validate(l) for l in labs])
-    # Exam mode: how many files each lab can still search (0: Direct only).
+    # Exam mode: how many files each lab can still search (0: the assistant answers without the course).
     if await db.scalar(select(Class.exam_mode).where(Class.id == class_id)):
         for lab in out:
             lab.exam_files = len((await db.execute(

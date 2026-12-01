@@ -78,7 +78,7 @@ Tools refer to documents, pages and blocks by short handles such as `d1`, `d1.p2
 
 ### Evidence and citations
 
-`agent/evidence.py` keeps the evidence of a run. Only what the model read with `read`, or looked at with `view_image`, becomes evidence with an ID such as `E1`. Search, open and grep results are leads and get no ID. An answer may cite only IDs that the tools returned in this run, or IDs of earlier answers in the same conversation that still name the same pages. An unknown ID is removed. In Research mode, the model gets one correction turn when it cites a wrong ID, writes a handle in the answer, or cites nothing although it read pages. The cited passages are saved in `message_citations`. The chat shows each cited page with the passage highlighted.
+`agent/evidence.py` keeps the evidence of a run. Only what the model read with `read`, or looked at with `view_image`, becomes evidence with an ID such as `E1`. Search, open and grep results are leads and get no ID. An answer may cite only IDs that the tools returned in this run, or IDs of earlier answers in the same conversation that still name the same pages. An unknown ID is removed. The model gets one correction turn when it cites a wrong ID, writes a handle in the answer, or cites nothing although it read pages. The cited passages are saved in `message_citations`. The chat shows each cited page with the passage highlighted.
 
 ### Limits and history
 

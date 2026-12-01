@@ -173,7 +173,7 @@ The messages of a session, with the tokens each one used.
 | billed_tokens | Integer | Nullable. The weighted tokens charged to the quota. |
 | feedback | Enum | Nullable. `up` or `down`, set by the student on an answer. |
 | clarification | JSON | Nullable. `{"question", "options"}` when the answer is a question back to the student. Added by migration `m4e_clarification_v1`. |
-| answer_mode | String(16) | Nullable. The mode that wrote an answer: `research` since 2026-11-26, when the modes `direct` and `search` went (older answers keep them). Null for answers written before the modes. Added by migration `m4f_answer_modes_v1`. |
+| answer_mode | String(16) | Nullable. History only: the mode that wrote an answer, from 2026-10-15 to 2026-12-01 (`direct`, `search` or `research`; only `research` after 2026-11-26). No longer written: there is one way to answer. Added by migration `m4f_answer_modes_v1`. |
 | attachments | JSON | Nullable. On a student question: what it attached, `[{kind, id, name}]` with kind `file` (`chat_files`), `document` (a course file) or `session` (an earlier chat). Added by `m4s_chat_files_v1`. |
 | version_of | UUID | Nullable. Foreign key to `messages.id`. On a new version of the last question (edit or new answer): the first question of its group. Added by `m4t_message_versions_v1`. |
 | superseded_at | Timestamp | Nullable. Set on a question and its answer when a newer version replaces them. The model's history and the export leave them out; the student's session and the audit show them. Analytics and quota count every version. Added by `m4t_message_versions_v1`. |
@@ -624,7 +624,7 @@ One row per chat request. A session can have only one running run at a time (uni
 | snapshot_map | JSON | Which revision of each document the run used, frozen when it starts. |
 | user_message_id, assistant_message_id | UUID | Nullable. Foreign keys to `messages.id`. |
 | stop_reason | String(64) | Nullable. For example `clarification` for a question back. |
-| mode | String(16) | Nullable (older runs). The mode the run answered in: `research` (older runs may say `direct` or `search`). Added by `m4i_quota_week_v1`. |
+| mode | String(16) | Nullable. History only: the mode a run answered in, until 2026-12-01 (`direct`, `search` or `research`). No longer written. Added by `m4i_quota_week_v1`. |
 | settlement_status | String(16) | `open` (default) or `settled`. Whether the quota was settled. |
 | started_at | Timestamp | |
 | finished_at | Timestamp | Nullable. |

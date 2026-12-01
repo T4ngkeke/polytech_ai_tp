@@ -42,10 +42,10 @@ async def test_teaching_analytics_students_activity_and_problems(db_session):
     await db_session.flush()
     db_session.add_all([
         Message(session_id=sess.id, sender=SenderType.user, content="Qu'est-ce qu'un arbre ?", created_at=asked),
-        Message(session_id=sess.id, sender=SenderType.llm, content="...", billed_tokens=30, answer_mode="search",
+        Message(session_id=sess.id, sender=SenderType.llm, content="...", billed_tokens=30,
                 feedback=MessageFeedback.down, created_at=asked + timedelta(seconds=5)),
         Message(session_id=sess2.id, sender=SenderType.user, content="Et un graphe ?", created_at=asked),
-        Message(session_id=sess2.id, sender=SenderType.llm, content="...", billed_tokens=20, answer_mode="research",
+        Message(session_id=sess2.id, sender=SenderType.llm, content="...", billed_tokens=20,
                 created_at=asked + timedelta(seconds=5)),
         Message(session_id=drive.id, sender=SenderType.user, content="test drive", created_at=asked),
         AgentRun(user_id=active.id, session_id=sess2.id, client_request_id="r1", question="Et un graphe ?",
