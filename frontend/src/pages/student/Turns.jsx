@@ -15,6 +15,7 @@ import { useT } from '../../lib/i18n';
 import { distinctImages, formatAnswerForCopy, formatCiteBadge, groupCitations, linkCitations, linkWeb } from '../../lib/citations';
 import { processSummary } from '../../lib/turns';
 import { outputParts, runPython } from '../../lib/python';
+import { usePageImage } from '../../lib/sourcePdf';
 import { FeedbackButtons, VisualEvidenceCard, sourceOf } from '../../components/ChatMessage';
 
 const loadContent = () => import('../../components/MessageContent');
@@ -29,6 +30,7 @@ function stepText(t, s) {
     case 'grep': return t('step.grep', { q: s.query });
     case 'open': return s.file ? t('step.open', { file: s.file }) : t('step.readFailed');
     case 'read': return s.file ?t('step.read', { file: s.file, page: s.page ?? '?' }) : t('step.readFailed');
+    case 'show_page': return s.file ? t('step.showPage', { file: s.file, page: s.page ?? '?' }) : t('step.readFailed');
     case 'view_image': return t('step.image', { file: s.file || '' });
     case 'search_web': return t('step.web', { q: s.query }) + (s.count != null ? ` · ${t('step.webFound', { n: s.count })}` : '');
     case 'fetch_url': { let host = s.url; try { host = new URL(s.url).hostname; } catch { /* keep */ } return t('step.fetch', { url: host }); }
@@ -191,6 +193,64 @@ function RunsToggle({ runs, stored }) {
   );
 }
 
+/** One course slide shown directly below the answer via show_page; click opens SourcePanel. */
+function CourseSlideCard({ slide, sessionId, citations, messageId, onOpenSource }) {
+  const t = useT();
+  const { imageUrl, error } = usePageImage(slide.document_id, slide.revision_id, slide.page_no, sessionId);
+  if (error || !sessionId) return null;
+  const open = () => {
+    const sameFile = (citations || []).filter((c) => c.document_id === slide.document_id
+      && (c.revision_id || null) === (slide.revision_id || null));
+    onOpenSource({
+      documentId: slide.document_id,
+      revisionId: slide.revision_id || null,
+      filename: slide.filename || t('p.chat.source'),
+      sessionId,
+      page: slide.page_no,
+      pages: groupCitations(sameFile)[0]?.pages || [{ pageNo: slide.page_no, labels: [], available: true }],
+      citations: sameFile,
+      focusLabels: null,
+      messageId,
+    });
+  };
+  return (
+    <button type="button" onClick={open}
+      title={t('cite.clickToOpen')}
+      className="group flex flex-col overflow-hidden rounded-xl border border-border-subtle bg-ink-raised text-left transition-colors hover:border-cyan cursor-pointer">
+      <div className="flex h-56 w-full items-center justify-center bg-white p-1.5">
+        {imageUrl
+          ? <img src={imageUrl} alt={`${slide.filename} p.${slide.page_no}`} className="max-h-52 w-full object-contain" />
+          : <div className="h-44 w-full animate-pulse rounded bg-ink-surface/30" />}
+      </div>
+      <div className="border-t border-border-subtle px-3 py-2">
+        <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-cream">
+          <span className="truncate">{slide.filename}</span>
+          <span className="shrink-0 rounded bg-ink-surface px-1.5 py-0.5 text-[11px] text-cyan">p.{slide.page_no}</span>
+        </div>
+        {slide.caption && <p className="mt-0.5 line-clamp-2 text-[12px] text-cream-secondary">{slide.caption}</p>}
+      </div>
+    </button>
+  );
+}
+
+/** Course slides explicitly chosen by the model (show_page) to illustrate the answer. */
+function ShownPages({ answer, sessionId, onOpenSource }) {
+  const t = useT();
+  const pages = answer.shown_pages || [];
+  if (!pages.length || !sessionId) return null;
+  return (
+    <div className="mt-3">
+      <div className="mb-1.5 text-[12.5px] font-medium text-cream-muted">{t('sources.shownPages')}</div>
+      <div className={`grid gap-3 ${pages.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'max-w-md grid-cols-1'}`}>
+        {pages.map((slide) => (
+          <CourseSlideCard key={`${slide.document_id}:${slide.page_no}`} slide={slide}
+            sessionId={sessionId} citations={answer.citations} messageId={answer.id} onOpenSource={onOpenSource} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** The figures the runs drew, under the answer: what the student asked to see. */
 function RunFigures({ answer }) {
   const t = useT();
@@ -335,8 +395,11 @@ export const Answer = memo(function Answer({ answer, live, isLast, sessionId, on
       page,
       badge: formatCiteBadge({ filename: c.filename, page }, multiDoc),
       text: (c.text || c.snippet || '').slice(0, 160),
+      documentId: c.available ? c.document_id : null,
+      revisionId: c.available ? c.revision_id : null,
+      sessionId: c.available ? sessionId : null,
     };
-  }, [citations, multiDoc]);
+  }, [citations, multiDoc, sessionId]);
   const webSources = useMemo(() => new Map((answer.web_sources || []).map((w) => [w.id, w])), [answer.web_sources]);
   const content = useMemo(() => {
     let text = answer.content || '';
@@ -374,6 +437,7 @@ export const Answer = memo(function Answer({ answer, live, isLast, sessionId, on
         </p>
       )}
       <RunFigures answer={answer} />
+      {hasText && <ShownPages answer={answer} sessionId={sessionId} onOpenSource={onOpenSource} />}
       {answer.clarification?.options?.length > 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label={t('clarify.options')}>
           {answer.clarification.options.map((option) => (

@@ -179,7 +179,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(up{job=\"models\",server=\"LLM (Flash-Next)\"}) or vector(0)",
+          "expr": "max(up{job=\"models\",server=\"LLM (Qwen4-35B)\"}) or vector(0)",
           "legendFormat": "LLM",
           "range": false,
           "instant": true,

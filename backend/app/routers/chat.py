@@ -213,14 +213,14 @@ async def chat_stream(
                 await _refuse(db, current_user, lab_id, 'not_member', status.HTTP_403_FORBIDDEN,
                               "You are not a member of the class that owns this lab")
 
-        # The tools turned on for this question must be allowed in this lab
-        # (class switches, the lab's own choices, exam mode: feature_service),
+        # Effective features of this lab (class switches, lab overrides, exam mode).
+        class_features, class_exam = (await db.execute(
+            select(Class.features, Class.exam_mode).where(Class.id == class_id))).one()
+        allowed = feature_service.effective(class_features, lab.feature_overrides,
+                                            exam_mode=bool(class_exam))
+        # The tools turned on for this question must be allowed in this lab,
         # and so must what it attaches (chat_file_service.resolve_attachments).
         if body.tools or body.attachments:
-            class_features, class_exam = (await db.execute(
-                select(Class.features, Class.exam_mode).where(Class.id == class_id))).one()
-            allowed = feature_service.effective(class_features, lab.feature_overrides,
-                                                exam_mode=bool(class_exam))
             if not all(allowed[tool] for tool in body.tools):
                 await _refuse(db, current_user, lab_id, 'feature_off', status.HTTP_403_FORBIDDEN,
                               'feature_off')
@@ -296,8 +296,11 @@ async def chat_stream(
             limits = deep_limits(limits)
         # Web search: the research loop gets search_web and fetch_url (agent/tools/web.py).
         web = 'web' in body.tools
-        # Python in the browser: the research loop gets execute_code (agent/tools/code.py).
-        run_code = 'code' in body.tools
+        # Server Python sandbox (execute_code) is controlled by the teacher's `server_code`
+        # switch (auto-on when allowed and not in exam mode); the student's `code` switch
+        # only controls running Python in their own browser (or fallback execute_code when
+        # no server runner is configured).
+        run_code = allowed['server_code'] if settings.PYTHON_RUNNER_URL else ('code' in body.tools)
         # Attachments (agent/context/attachments.py): an attached course file limits
         # this question's course search to it.
         full_scope = scope
@@ -490,7 +493,7 @@ async def chat_stream(
                 yield f"event: clarification\ndata: {json.dumps(result['clarification'])}\n\n"
             yield f"event: citations\ndata: {json.dumps(result['citations'])}\n\n"
             # The question's id too: the page shows it under a temporary id.
-            yield f"event: done\ndata: {json.dumps({'message_id': result['message_id'], 'user_message_id': result.get('user_message_id'), 'course_use': result.get('course_use'), 'web_sources': result.get('web_sources'), 'code_runs': result.get('code_runs')}, ensure_ascii=False)}\n\n"
+            yield f"event: done\ndata: {json.dumps({'message_id': result['message_id'], 'user_message_id': result.get('user_message_id'), 'course_use': result.get('course_use'), 'web_sources': result.get('web_sources'), 'code_runs': result.get('code_runs'), 'shown_pages': result.get('shown_pages')}, ensure_ascii=False)}\n\n"
             # After the answer is final: a new conversation gets its title.
             # A failure here must not turn a delivered answer into an error.
             try:

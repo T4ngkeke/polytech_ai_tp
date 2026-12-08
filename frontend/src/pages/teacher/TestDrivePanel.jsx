@@ -18,7 +18,7 @@ import Composer from '../student/Composer';
 import SourcePanel from '../student/SourcePanel';
 import { preloadContent } from '../student/Turns';
 
-const ALL_ON = { upload: true, web: true, code: true, deep: true };
+const ALL_ON = { upload: true, web: true, server_code: true, code: true, deep: true };
 
 export default function TestDrivePanel({ lab, labName, examMode = false }) {
   const t = useT();

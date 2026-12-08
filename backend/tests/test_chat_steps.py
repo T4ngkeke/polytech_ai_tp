@@ -142,3 +142,20 @@ def test_a_read_of_several_pages_is_one_step_naming_them():
     text = 'd1.p9 · cours.pdf · page 9 of 81 · next d1.p10\n[E1] a\n\nd1.p10 · cours.pdf · page 10 of 81\n[E2] b'
     assert step_of('read', '{"pages": ["d1.p9", "d1.p10"]}', text) == \
         {'tool': 'read', 'file': 'cours.pdf', 'page': '9, 10', 'ok': True}
+
+
+def test_cached_repeat_reads_are_omitted_from_steps():
+    assert step_of('read', '{"block": "d1.p20.b9"}',
+                   'already read d1.p20.b9 in full above ([E5]); do not re-read.') is None
+    assert step_of('read', '{"pages": ["d1.p20", "d1.p21"]}',
+                   'already read d1.p20 in full above ([E1]); do not re-read.\n\n'
+                   'already read d1.p21 in full above ([E6]); do not re-read.') is None
+    mixed = ('already read d1.p20 in full above ([E1]); do not re-read.\n\n'
+             'd1.p25 · cours.pdf · page 25 of 40 · previous d1.p24\n[E10] text')
+    assert step_of('read', '{"pages": ["d1.p20", "d1.p25"]}', mixed) == \
+        {'tool': 'read', 'file': 'cours.pdf', 'page': 25, 'ok': True}
+    assert step_of('show_page', '{"page": "d1.p20"}',
+                   'shown d1.p20 · MECA511.pdf · page 20 (will appear below your answer)') == \
+        {'tool': 'show_page', 'file': 'MECA511.pdf', 'page': 20, 'ok': True}
+    assert step_of('show_page', '{"page": "d1.p20"}',
+                   'already showing d1.p20 below the answer.') is None

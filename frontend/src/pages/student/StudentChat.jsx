@@ -141,6 +141,8 @@ export default function StudentChat() {
   const examMode = !!activeClass?.exam_mode;
   const features = useMemo(() => activeLab?.features || {}, [activeLab]);
   // A tool the lab no longer allows (the teacher changed it, exam mode) is turned off.
+  // AI server-side Python (`server_code`) is controlled solely by the teacher and runs
+  // automatically; the student's `code` switch only controls browser-side Python.
   useEffect(() => {
     setTools((list) => {
       const kept = list.filter((k) => features[k] && !examMode);

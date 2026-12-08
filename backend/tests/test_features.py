@@ -14,8 +14,8 @@ from backend.app.models import ChatRefusal, Class, ClassStudent, Lab, Session, U
 from backend.app.services import feature_service as fs
 from tests.conftest import make_client, make_user
 
-ALL_ON = {'upload': True, 'web': True, 'code': True, 'deep': True}
-ALL_OFF = {'upload': False, 'web': False, 'code': False, 'deep': False}
+ALL_ON = {'upload': True, 'web': True, 'server_code': True, 'code': True, 'deep': True}
+ALL_OFF = {'upload': False, 'web': False, 'server_code': False, 'code': False, 'deep': False}
 
 
 # ---------------------------------------------------------------------------
@@ -29,12 +29,12 @@ def test_a_missing_class_switch_is_on():
 
 def test_a_missing_or_unknown_lab_choice_follows_the_class():
     assert fs.lab_overrides({'web': 'off', 'code': 'maybe'}) == {
-        'upload': 'inherit', 'web': 'off', 'code': 'inherit', 'deep': 'inherit'}
+        'upload': 'inherit', 'web': 'off', 'server_code': 'inherit', 'code': 'inherit', 'deep': 'inherit'}
 
 
 def test_the_lab_choice_wins_over_the_class_switch():
     out = fs.effective({'web': False, 'code': True}, {'web': 'on', 'code': 'off'}, exam_mode=False)
-    assert out == {'upload': True, 'web': True, 'code': False, 'deep': True}
+    assert out == {'upload': True, 'web': True, 'server_code': True, 'code': False, 'deep': True}
 
 
 def test_exam_mode_turns_everything_off():
@@ -109,7 +109,8 @@ async def test_teacher_sets_and_clears_a_lab_choice(db_session, seed):
         out = await c.put(f"/api/teacher/labs/{seed['lab'].id}/features", json={'web': 'on', 'deep': 'off'})
         body = out.json()
         assert out.status_code == 200
-        assert body['feature_overrides'] == {'upload': 'inherit', 'web': 'on', 'code': 'inherit', 'deep': 'off'}
+        assert body['feature_overrides'] == {
+            'upload': 'inherit', 'web': 'on', 'server_code': 'inherit', 'code': 'inherit', 'deep': 'off'}
         assert body['features'] == {**ALL_ON, 'deep': False}            # web on here, off in the class
         out = await c.put(f"/api/teacher/labs/{seed['lab'].id}/features", json={'web': 'inherit'})
         assert out.json()['features'] == {**ALL_ON, 'web': False, 'deep': False}
@@ -169,5 +170,14 @@ async def test_chat_lets_an_allowed_tool_through(db_session, seed):
     out = await _ask(db_session, seed, ['web'])
     # Past the gate: whatever happens next, it is not the feature refusal.
     assert out.status_code != 403
+    # Teacher can toggle server_code independently of student browser code,
+    # and students cannot send server_code in tools.
+    seed['class'].features = {'server_code': False, 'code': True}
+    await db_session.commit()
+    async with await make_client(db_session, seed['student']) as c:
+        labs = (await c.get(f"/api/student/classes/{seed['class'].id}/labs")).json()
+    assert labs[0]['features']['server_code'] is False and labs[0]['features']['code'] is True
+    out = await _ask(db_session, seed, ['server_code'])
+    assert out.status_code == 422
     out = await _ask(db_session, seed, ['camera'])
     assert out.status_code == 422

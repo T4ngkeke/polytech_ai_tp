@@ -92,7 +92,9 @@ what a whole file or course covers, its page list (open: a title and a summary
 for each page) is enough; read a page only to check a point. Look at the examples,
 the neighbouring pages (each page read names its previous and next page) and
 the figures the answer needs; for a figure, ask view_image a narrow question and
-keep what you see in it apart from the course text.
+keep what you see in it apart from the course text. When a page you already read
+contains a key diagram, schema or formula table that helps the student see it,
+call show_page on it (at most 2 pages) so the slide appears below your answer.
 Search with the course's own words, in its language. If a search misses,
 reformulate or look at nearby pages. When you know several pages you need,
 read them in one call: read pages=["d1.p20", "d1.p21"]. Do not
@@ -375,6 +377,17 @@ def step_of(name: str, arguments: str | None, result: str) -> dict | None:
         # read pages=[...]: one step for its pages ('page 10, 11, 14').
         return {'tool': name, 'file': read_pages[0][0], 'ok': True,
                 'page': ', '.join(dict.fromkeys(number for _, number in read_pages))}
+    if len(read_pages) == 1:
+        # One newly read page (including read pages=[cached, new]).
+        return {'tool': name, 'file': read_pages[0][0], 'ok': True, 'page': int(read_pages[0][1])}
+    if name == 'read' and first.startswith('already read '):
+        # Cached repeat of an already-read page or block: omit duplicate UI step.
+        return None
+    if name == 'show_page':
+        if not ok or first.startswith('already showing '):
+            return None
+        shown = re.match(r'^shown \S+ · (.+?) · page (\d+)', first)
+        return {'tool': 'show_page', 'file': shown.group(1), 'page': int(shown.group(2)), 'ok': True} if shown else None
     if name in ('read', 'open') and not ok:
         # A refused read (made-up handle, budget over) found nothing; the
         # model reads again or answers. Shown, it read as "could not open the
@@ -739,6 +752,15 @@ class ResearchRunner:
                     # not followed: repeat that they hold, after the last result.
                     messages[-1] = {**messages[-1], 'content': messages[-1]['content'] + rules_reminder}
                 note('turn', tools=[c['name'] for c in reply.tool_calls], text=reply.content[:200])
+                # show_page only attaches course slides below the answer and returns no new
+                # course text: when the model writes its final answer and calls show_page
+                # in the same turn, keep that answer directly instead of clearing the draft
+                # and forcing a stub closing turn.
+                if (all(c['name'] == 'show_page' for c in reply.tool_calls)
+                        and (len(content) >= 120 or cited_ids(content))
+                        and not _has_tool_markup(content)):
+                    answer, stop = content, 'finished'
+                    break
                 for row in tools.trace[first_row:]:
                     pages = lead_pages(row, self.lead_min_score)
                     if pages is not None:
@@ -839,7 +861,8 @@ class ResearchRunner:
             return ResearchResult(text, citations, reason, unresolved, len(tools.trace), model_calls,
                                   tools.trace + trace, usage, tasks=checklist.tasks or None,
                                   web_sources=web_sources,
-                                  code_runs=self.code_tools.runs if self.code_tools and self.code_tools.runs else None)
+                                  code_runs=self.code_tools.runs if self.code_tools and self.code_tools.runs else None,
+                                  shown_pages=tools.shown_pages or None)
 
         unresolved = []
         if not answer or _has_tool_markup(answer):

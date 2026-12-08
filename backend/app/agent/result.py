@@ -64,6 +64,9 @@ class ResearchResult:
     # The Python runs in the student's browser (tools/code.py):
     # [{id, code, stdout, stderr, result, images: [chat file id], status}].
     code_runs: list[dict] | None = None
+    # Course slide pages shown directly below the answer (show_page tool):
+    # [{document_id, revision_id, filename, page_no, caption}].
+    shown_pages: list[dict] | None = None
 
 
 def call_usage(purpose: str, reply, elapsed: float, status: str = 'ok') -> dict:

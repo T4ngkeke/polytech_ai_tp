@@ -45,7 +45,8 @@ export function interpretStreamEvent(ev) {
       return { type: 'done', messageId: parsed.message_id ?? null,
         userMessageId: parsed.user_message_id ?? null, courseUse: parsed.course_use ?? null,
         webSources: Array.isArray(parsed.web_sources) ? parsed.web_sources : null,
-        codeRuns: Array.isArray(parsed.code_runs) ? parsed.code_runs : null };
+        codeRuns: Array.isArray(parsed.code_runs) ? parsed.code_runs : null,
+        shownPages: Array.isArray(parsed.shown_pages) ? parsed.shown_pages : null };
     }
     case 'step': {
       const parsed = safeParse(ev.data);

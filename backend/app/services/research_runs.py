@@ -290,7 +290,8 @@ class ResearchRuns:
                     total_tokens=prompt_tokens + completion_tokens,
                     billed_tokens=billed_tokens, clarification=result.clarification,
                     course_use=course_use(result), tasks=result.tasks,
-                    web_sources=result.web_sources, code_runs=result.code_runs)
+                    web_sources=result.web_sources, code_runs=result.code_runs,
+                    shown_pages=result.shown_pages)
                 db.add(assistant)
                 await db.flush()
                 citations = [MessageCitation(message_id=assistant.id,
@@ -328,7 +329,8 @@ class ResearchRuns:
                     'course_use': answer.course_use if answer else None,
                     'tasks': answer.tasks if answer else None,
                     'web_sources': answer.web_sources if answer else None,
-                    'code_runs': answer.code_runs if answer else None}
+                    'code_runs': answer.code_runs if answer else None,
+                    'shown_pages': answer.shown_pages if answer else None}
 
     async def load_session_citations(self, *, session_id: uuid.UUID,
                                      user_id: uuid.UUID) -> dict[uuid.UUID, list[dict]]:

@@ -11,7 +11,7 @@ import api from '../../lib/api';
 import { useT } from '../../lib/i18n';
 import { Switch } from '../student/ui';
 
-export const FEATURES = ['upload', 'web', 'code', 'deep'];
+export const FEATURES = ['upload', 'web', 'server_code', 'code', 'deep'];
 
 function Choice({ value, onChange, label, disabled }) {
   const t = useT();

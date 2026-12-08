@@ -38,7 +38,7 @@ export function applyToMessage(message, action) {
       return { ...message, live_runs: (message.live_runs || []).map((r) => (r.id === action.id ? { ...r, ...action.output } : r)) };
     case 'done':
       return { ...message, course_use: action.courseUse, web_sources: action.webSources,
-        code_runs: action.codeRuns, finished_at: action.at ?? Date.now() };
+        code_runs: action.codeRuns, shown_pages: action.shownPages, finished_at: action.at ?? Date.now() };
     case 'follow_ups':
       return { ...message, follow_ups: action.followUps };
     default:

@@ -22,7 +22,7 @@ export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const ACCEPT = 'image/*,.pdf,.txt,.md,.py,.c,.h,.cpp,.java,.js,.ts,.sql,.csv,.json,.html,.css,.ipynb,.r,.m,.sh';
 const TOOLS = [
   { key: 'web', icon: 'globe', label: 'tool.web' },
-  { key: 'code', icon: 'terminal', label: 'tool.code' },
+  { key: 'code', icon: 'terminal', label: 'tool.code', caption: 'tool.codeCaption' },
   { key: 'deep', icon: 'deep', label: 'tool.deep', caption: 'tool.deepCaption' },
 ];
 

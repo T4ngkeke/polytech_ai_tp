@@ -49,14 +49,41 @@ export function sourceHref({ documentId, revisionId, sessionId, page }) {
   return `/source/${encodeURIComponent(documentId)}?${query}`;
 }
 
-/** One page of a revision as an image (for the highlight view), as a blob URL. */
+const MAX_PAGE_CACHE = 24;
+const pageImageCache = new Map();
+
+function rememberPageImage(key, url) {
+  if (pageImageCache.has(key)) pageImageCache.delete(key);
+  pageImageCache.set(key, url);
+  while (pageImageCache.size > MAX_PAGE_CACHE) {
+    const oldestKey = pageImageCache.keys().next().value;
+    const oldestUrl = pageImageCache.get(oldestKey);
+    pageImageCache.delete(oldestKey);
+    if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+  }
+}
+
+/** One page of a revision as an image (for hover previews & highlight view), cached as a blob URL. */
 export function usePageImage(documentId, revisionId, page, sessionId) {
-  const [imageUrl, setImageUrl] = useState(null);
+  const cacheKey = documentId && revisionId && sessionId && page
+    ? `${documentId}:${revisionId}:${page}:${sessionId}` : null;
+  const cached = cacheKey ? pageImageCache.get(cacheKey) || null : null;
+  const [imageUrl, setImageUrl] = useState(cached);
   const [error, setError] = useState(null);
   useEffect(() => {
-    if (!documentId || !revisionId || !sessionId || !page) return;
+    if (!cacheKey) {
+      setImageUrl(null);
+      setError(null);
+      return undefined;
+    }
+    const hit = pageImageCache.get(cacheKey);
+    if (hit) {
+      rememberPageImage(cacheKey, hit);
+      setImageUrl(hit);
+      setError(null);
+      return undefined;
+    }
     const controller = new AbortController();
-    let objectUrl;
     setImageUrl(null);
     setError(null);
     const url = `/api/documents/${encodeURIComponent(documentId)}/revisions/${encodeURIComponent(revisionId)}`
@@ -65,7 +92,8 @@ export function usePageImage(documentId, revisionId, page, sessionId) {
       if (!res.ok) throw await responseError(res);
       const blob = await res.blob();
       if (controller.signal.aborted) return;
-      objectUrl = URL.createObjectURL(blob);
+      const objectUrl = URL.createObjectURL(blob);
+      rememberPageImage(cacheKey, objectUrl);
       setImageUrl(objectUrl);
     }).catch((err) => {
       if (!controller.signal.aborted) {
@@ -74,8 +102,7 @@ export function usePageImage(documentId, revisionId, page, sessionId) {
     });
     return () => {
       controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [documentId, revisionId, page, sessionId]);
+  }, [cacheKey, documentId, revisionId, page, sessionId]);
   return { imageUrl, error };
 }

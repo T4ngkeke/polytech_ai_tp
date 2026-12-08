@@ -486,3 +486,65 @@ async def test_read_pages_reads_each_page_and_each_takes_a_slot():
         text, ok = await course.call('read', bad)
         assert not ok and text.startswith('error: invalid_arguments')
     assert len(tools.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_repeated_full_page_or_block_read_returns_pointer_without_re_executing():
+    tools = ViewFixture()
+    course = CourseTools(tools, max_tool_calls=20)
+    # p10 is returned in full (not truncated); reading it again returns a short pointer.
+    text, ok = await course.call('read', {'page': 'd1.p10'})
+    assert ok and len(tools.calls) == 1
+    again, ok = await course.call('read', {'page': 'd1.p10'})
+    assert ok and len(tools.calls) == 1
+    assert again.startswith('already read d1.p10 in full above ([E1]); do not re-read.')
+    assert 'view_image on a1' in again
+    assert course.trace[-1].get('cached') is True
+
+    # p9 is truncated, so p9 itself is NOT cached, but its complete figure block IS cached.
+    # Handles so far: b1 (p10 text), b2 (p9 heading), b3 (p9 incomplete text), b4 (p9 figure).
+    await course.call('read', {'page': 'd1.p9'})
+    calls_after_p9 = len(tools.calls)
+    # Complete figure block b4 on p9 -> cached pointer naming its figure image handle.
+    fig_again, ok = await course.call('read', {'block': 'd1.p9.b4'})
+    assert ok and len(tools.calls) == calls_after_p9
+    assert fig_again.startswith('already read d1.p9.b4 in full above')
+    assert 'view_image' in fig_again
+    # Incomplete text block b3 (17 of 40 chars) -> still dispatched, NOT cached.
+    part_again, ok = await course.call('read', {'block': 'd1.p9.b3'})
+    assert ok and len(tools.calls) == calls_after_p9 + 1
+    # Explicit start/end slice on a block -> never served from cache.
+    await course.call('read', {'block': 'd1.p9.b3', 'start': 0, 'end': 5})
+    assert len(tools.calls) == calls_after_p9 + 2
+    # Mixed pages=[cached, new] skips re-executing the cached page while reading the other.
+    mixed, ok = await course.call('read', {'pages': ['d1.p10', 'd1.p9']})
+    assert ok and mixed.startswith('already read d1.p10') and '\n\nd1.p9 · ' in mixed
+
+
+@pytest.mark.asyncio
+async def test_show_page_requires_read_deduplicates_and_enforces_limit():
+    tools = ViewFixture()
+    course = CourseTools(tools, max_tool_calls=20)
+    # Unread page is refused without dispatching.
+    text, ok = await course.call('show_page', {'page': 'd1.p9', 'caption': 'Diagramme'})
+    assert not ok and 'read d1.p9 before showing' in text
+    assert course.shown_pages == [] and len(tools.calls) == 0
+
+    # After reading p9 and p10, both can be shown with zero backend execute calls.
+    await course.call('read', {'pages': ['d1.p9', 'd1.p10']})
+    calls = len(tools.calls)
+    t1, ok1 = await course.call('show_page', {'page': 'd1.p9', 'caption': 'Schéma 1'})
+    assert ok1 and t1 == 'shown d1.p9 · Algebre.pdf · page 9 (will appear below your answer)'
+    assert len(tools.calls) == calls and len(course.shown_pages) == 1
+    assert course.shown_pages[0] == {
+        'document_id': str(tools.doc), 'revision_id': str(tools.rev),
+        'filename': 'Algebre.pdf', 'page_no': 9, 'caption': 'Schéma 1',
+    }
+    # Showing the same page again deduplicates and updates caption.
+    t_dup, ok_dup = await course.call('show_page', {'page': 'd1.p9', 'caption': 'Schéma mis à jour'})
+    assert ok_dup and t_dup == 'already showing d1.p9 below the answer.'
+    assert len(course.shown_pages) == 1 and course.shown_pages[0]['caption'] == 'Schéma mis à jour'
+    # Second distinct page succeeds.
+    t2, ok2 = await course.call('show_page', {'page': 'd1.p10'})
+    assert ok2 and len(course.shown_pages) == 2
+    assert course.visual_calls == 0

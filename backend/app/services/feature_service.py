@@ -1,7 +1,8 @@
-"""feature_service.py — what students may use in a class and in a lab.
+"""feature_service.py — what students and the assistant may use in a class and in a lab.
 
-Four features: ``upload`` (files and screenshots), ``web`` (web search),
-``code`` (the code interpreter), ``deep`` (deep research).
+Five features: ``upload`` (files and screenshots), ``web`` (web search),
+``server_code`` (AI server-side Python sandbox for calculation & plotting),
+``code`` (student browser-side Python execution), ``deep`` (deep research).
 
 - A class stores one switch per feature (``Class.features``); a missing key is on.
 - A lab stores its own choice per feature (``Lab.feature_overrides``): 'on' or
@@ -18,8 +19,8 @@ from sqlalchemy import select
 
 from ..models import Class, Lab
 
-FEATURES = ('upload', 'web', 'code', 'deep')
-Feature = Literal['upload', 'web', 'code', 'deep']
+FEATURES = ('upload', 'web', 'server_code', 'code', 'deep')
+Feature = Literal['upload', 'web', 'server_code', 'code', 'deep']
 Override = Literal['on', 'off', 'inherit']
 
 

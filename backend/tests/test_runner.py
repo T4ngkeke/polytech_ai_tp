@@ -35,7 +35,7 @@ class Script:
 
 def test_course_tools_have_plain_names_and_no_finish():
     assert [t['function']['name'] for t in COURSE_TOOLS] == [
-        'grep', 'open', 'read', 'search', 'view_image']
+        'grep', 'open', 'read', 'search', 'show_page', 'view_image']
 
 
 def test_prompt_names_the_run_limits():
@@ -723,3 +723,28 @@ async def test_withdrawn_tools_stay_listed_so_the_prompt_keeps_its_start():
     calls.clear()
     await ResearchRunner(CourseTools(ViewFixture()), Recorder('Réponse.')).run('Q ?', exam_no_files=True)
     assert calls == [(None, None)]
+
+
+async def test_answer_written_alongside_show_page_is_kept_as_final_answer():
+    class Combined(Script):
+        async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose='', on_text=None):
+            if not self.seen:
+                self.seen.append(messages)
+                return ModelReply('', [{'id': 'c1', 'name': 'read', 'arguments': json.dumps({'page': 'd1.p10'})}],
+                                  'qwen4', 100, 10)
+            self.seen.append(messages)
+            answer = 'Voici la réponse complète tirée du cours [E1].'
+            if on_text:
+                on_text(answer)
+            return ModelReply(answer, [{'id': 'c2', 'name': 'show_page',
+                                        'arguments': json.dumps({'page': 'd1.p10', 'caption': 'Schéma'})}],
+                              'qwen4', 150, 40)
+
+    drafts = []
+    result = await ResearchRunner(CourseTools(ViewFixture()), Combined(), on_draft=drafts.append).run('Explique ?')
+    assert result.stop_reason == 'finished'
+    assert result.answer == 'Voici la réponse complète tirée du cours [E1].'
+    assert [c['evidence_id'] for c in result.citations] == ['E1']
+    assert result.shown_pages and result.shown_pages[0]['page_no'] == 10
+    assert result.model_calls == 2
+    assert None not in drafts  # draft was never wiped by a stub follow-up turn

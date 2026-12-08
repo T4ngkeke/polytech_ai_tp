@@ -343,6 +343,7 @@ class ClassFeaturesRequest(BaseModel):
 
     upload: bool | None = None
     web: bool | None = None
+    server_code: bool | None = None
     code: bool | None = None
     deep: bool | None = None
 
@@ -353,6 +354,7 @@ class LabFeaturesRequest(BaseModel):
 
     upload: Override | None = None
     web: Override | None = None
+    server_code: Override | None = None
     code: Override | None = None
     deep: Override | None = None
 
@@ -650,6 +652,8 @@ class MessageResponse(BaseModel):
     web_sources: list[dict] | None = None
     # The Python runs in the student's browser: [{id, code, stdout, stderr, result, images, status}].
     code_runs: list[dict] | None = None
+    # Course slide pages shown directly below the answer: [{document_id, revision_id, filename, page_no, caption}].
+    shown_pages: list[dict] | None = None
     # Suggested next questions under the answer: [str].
     follow_ups: list[str] | None = None
 

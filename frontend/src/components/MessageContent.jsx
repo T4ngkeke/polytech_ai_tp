@@ -28,7 +28,8 @@
  *    (bundle-analyzable-paths) so languages code-split on demand.
  */
 
-import { memo, useMemo, useState, lazy, Suspense } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
+import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -37,6 +38,7 @@ import { displayMathOnOwnLines } from '../lib/displayMath.js';
 import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism-async';
 import oneDark from 'react-syntax-highlighter/dist/esm/styles/prism/one-dark';
 import { outputParts } from '../lib/python';
+import { usePageImage } from '../lib/sourcePdf';
 import { useT } from '../lib/i18n';
 import 'katex/dist/katex.min.css';
 
@@ -124,6 +126,90 @@ function hostOf(url) {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; }
 }
 
+/** Citation pill with an instant hover preview card (slide thumbnail + excerpt); click opens SourcePanel. */
+function CitePill({ ids, info, onCite, fallback }) {
+  const t = useT();
+  const btnRef = useRef(null);
+  const timerRef = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(null);
+  const canPreviewImg = Boolean(open && info?.documentId && info?.revisionId && info?.sessionId && info?.page);
+  const { imageUrl } = usePageImage(
+    canPreviewImg ? info.documentId : null,
+    canPreviewImg ? info.revisionId : null,
+    canPreviewImg ? info.page : null,
+    canPreviewImg ? info.sessionId : null,
+  );
+
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+
+  const show = () => {
+    if (!info) return;
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      const rect = btnRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const cardW = 288;
+      const spaceAbove = rect.top;
+      const below = spaceAbove < 270;
+      const left = Math.max(12, Math.min(rect.left + rect.width / 2 - cardW / 2, window.innerWidth - cardW - 12));
+      setPos({ left, top: below ? rect.bottom + 8 : rect.top - 8, below });
+      setOpen(true);
+    }, 150);
+  };
+
+  const hide = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setOpen(false), 120);
+  };
+
+  const keepOpen = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  };
+
+  const handleOpen = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setOpen(false);
+    onCite(ids);
+  };
+
+  return (
+    <>
+      <button ref={btnRef} type="button" onClick={handleOpen}
+        onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}
+        className="mx-0.5 inline-flex -translate-y-px items-center rounded-md bg-ink-surface px-1.5 align-baseline text-[11.5px] leading-5 text-cream-secondary hover:bg-ink-hover hover:text-cream cursor-pointer">
+        {info?.badge || fallback}
+      </button>
+      {open && pos && info && createPortal(
+        <div role="tooltip"
+          onMouseEnter={keepOpen} onMouseLeave={hide} onClick={handleOpen}
+          style={{
+            position: 'fixed', left: pos.left, top: pos.top, width: 288,
+            transform: pos.below ? 'none' : 'translateY(-100%)',
+          }}
+          className="z-50 cursor-pointer rounded-xl border border-border-default bg-ink-raised p-2.5 text-left shadow-2xl">
+          {info.documentId && info.revisionId && info.sessionId && (
+            <div className="mb-2 flex h-36 w-full items-center justify-center overflow-hidden rounded-lg border border-border-subtle bg-white">
+              {imageUrl
+                ? <img src={imageUrl} alt={`${info.filename} p.${info.page}`} className="max-h-36 w-full object-contain" />
+                : <div className="h-full w-full animate-pulse bg-ink-surface/40" />}
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-cream">
+            <span className="truncate">{info.filename}</span>
+            <span className="shrink-0 rounded bg-ink-surface px-1.5 py-0.5 text-[11px] text-cyan">p.{info.page}</span>
+          </div>
+          {info.text && (
+            <p className="mt-1 line-clamp-3 text-[11.5px] leading-snug text-cream-secondary">{info.text}</p>
+          )}
+          <div className="mt-1.5 text-[11px] text-cream-muted">{t('cite.clickToOpen')}</div>
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
 // The components map depends on the message, so it is built per message.
 function makeComponents({ streaming, onCite, citeInfo, webSources, onRun }) {
   return {
@@ -146,16 +232,10 @@ function makeComponents({ streaming, onCite, citeInfo, webSources, onRun }) {
     },
     a: ({ children, href }) => {
       if (onCite && href?.startsWith('#cite-')) {
-        // An [E#] marker (lib/citations.js linkCitations): open the cited passage.
+        // An [E#] marker (lib/citations.js linkCitations): hover previews slide, click opens SourcePanel.
         const ids = href.slice(6);
         const info = citeInfo?.(ids);
-        return (
-          <button type="button" onClick={() => onCite(ids)}
-            title={info ? `${info.filename} · p.${info.page}${info.text ? `\n${info.text}` : ''}` : ids}
-            className="mx-0.5 inline-flex -translate-y-px items-center rounded-md bg-ink-surface px-1.5 align-baseline text-[11.5px] leading-5 text-cream-secondary hover:bg-ink-hover hover:text-cream cursor-pointer">
-            {info?.badge || children}
-          </button>
-        );
+        return <CitePill ids={ids} info={info} onCite={onCite} fallback={children} />;
       }
       if (href?.startsWith('#web-')) {
         const source = webSources?.get(href.slice(5));

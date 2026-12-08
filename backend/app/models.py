@@ -773,6 +773,9 @@ class Message(Base):
     # The Python runs in the student's browser while answering:
     # [{id, code, stdout, stderr, result, images: [chat file id], status}].
     code_runs: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Course slide pages shown directly below the answer (show_page tool):
+    # [{document_id, revision_id, filename, page_no, caption}].
+    shown_pages: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # Suggested next questions under an answer (agent/follow_ups.py): [str].
     follow_ups: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # On a student question: the summary of the conversation before it, sent in

@@ -22,8 +22,8 @@ scrape_configs:
   # external network edullm-models; `server` is the name shown in Grafana.
   - job_name: models
     static_configs:
-      - targets: ["m4-flashnext-v030:8000"]
-        labels: {server: "LLM (Flash-Next)"}
+      - targets: ["qwen4-35b:8000"]
+        labels: {server: "LLM (Qwen4-35B)"}
       - targets: ["edullm-reranker:8000"]
         labels: {server: "Reranker"}
       - targets: ["edullm-mineru-vlm:8000"]

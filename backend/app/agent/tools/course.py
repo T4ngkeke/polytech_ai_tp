@@ -113,21 +113,29 @@ class ViewImageView(ViewArgs):
     question: StrictStr = Field(min_length=1, max_length=500)
 
 
+class ShowPageView(ViewArgs):
+    page: StrictStr = Field(description='Page handle already read in this run, e.g. d1.p20.')
+    caption: StrictStr | None = Field(default=None, max_length=160,
+                                      description='Short caption in the student\'s language explaining what to look at on this slide.')
+
+
 VIEW_SCHEMAS: dict[str, type[ViewArgs]] = {
     'search': SearchView, 'open': OpenView,
-    'read': ReadView, 'grep': GrepView, 'view_image': ViewImageView,
+    'read': ReadView, 'grep': GrepView, 'show_page': ShowPageView, 'view_image': ViewImageView,
 }
 
 DESCRIPTIONS = {
     'search': 'Find relevant course PDF locations using the course\'s own terms, in its language. Results are leads, not verified evidence. Read promising pages or blocks before citing them. Reformulate if necessary.',
     'open': 'List the pages of a course PDF with a short summary each, from its start or from a page handle. Use the returned cursor to continue.',
-    'read': 'Read verified course text of one page (page="d1.p20"), of up to 5 pages at once (pages=["d1.p20", "d1.p21"]; each counts as one call) or of one block (block="d1.p20.b3"), or continue with a cursor (cursor="c1"); give exactly one of them. start/end apply only to block reads. Each returned line starts with its evidence ID, cite it as [E1]. A read can be incomplete; follow the cursor it names.',
+    'read': 'Read verified course text of one page (page="d1.p20"), of up to 5 pages at once (pages=["d1.p20", "d1.p21"]; each counts as one call) or of one block (block="d1.p20.b3"), or continue with a cursor (cursor="c1"); give exactly one of them. start/end apply only to block reads. Do not re-read a page or a block on a page already read in full (use view_image on its image handle to inspect a figure). Each returned line starts with its evidence ID, cite it as [E1]. A read can be incomplete; follow the cursor it names.',
     'grep': 'Find a literal pattern in one course document, or in all of them without a document; returns blocks to read. Matches are leads; read them before citing.',
+    'show_page': 'Display a course slide image below your answer so the student sees a key diagram, schema, or formula table directly (at most 2 per answer, instant, zero vision cost). Use only on a page you already read that contains a helpful figure, diagram, or summary table — never for plain text pages.',
     'view_image': 'Ask a vision model a narrow question about an image handle (a figure or a page image). The answer is visual evidence with uncertainties, not native PDF text.',
 }
 
 
 GREP_ALL_MATCHES = 20
+MAX_SHOWN_PAGES = 2
 
 
 class HandleError(ValueError):
@@ -180,6 +188,7 @@ class ToolView:
         self.filenames: dict[str, str] = {}          # document_id -> filename
         self.pages: dict[str, tuple[str, str]] = {}  # d1.p20 -> (document_id, page_id)
         self.page_handles: dict[str, str] = {}       # page_id -> d1.p20
+        self.page_numbers: dict[tuple[str, str], int] = {}  # (document_id, page_id) -> pdf_page_no
         self.neighbours: dict[str, tuple[str | None, str | None, int, int]] = {}
         self.doc_pages: dict[str, list[str]] = {}    # d1 -> [d1.p1, d1.p2, …]
         for number, (document_id, entry) in enumerate(
@@ -194,6 +203,8 @@ class ToolView:
                 handle = f'{doc}.p{page["pdf_page_no"]}' if page.get('pdf_page_no') else f'{doc}.o{position}'
                 self.pages[handle] = (document_id, page['page_id'])
                 self.page_handles[page['page_id']] = handle
+                if page.get('pdf_page_no'):
+                    self.page_numbers[(document_id, page['page_id'])] = int(page['pdf_page_no'])
                 handles.append(handle)
             for position, handle in enumerate(handles):
                 self.neighbours[handle] = (handles[position - 1] if position else None,
@@ -369,6 +380,15 @@ class ToolView:
             where = ({'document_id': self._doc(args.document)} if args.document
                      else {'documents': list(self.documents.values())})
             return {**where, 'pattern': args.pattern, 'case_sensitive': args.case_sensitive}
+        if name == 'show_page':
+            document_id, page_id = self._page(args.page)
+            page_no = self.page_numbers.get((document_id, page_id))
+            if not page_no:
+                raise HandleError(f'page {args.page!r} has no preview image')
+            raw = {'document_id': document_id, 'page_id': page_id, 'page_no': page_no}
+            if args.caption and args.caption.strip():
+                raw['caption'] = ' '.join(args.caption.split())[:160]
+            return raw
         if args.image not in self.images:
             raise HandleError(f'unknown image {args.image!r}; use an image handle from an earlier result')
         asset_id, page_id = self.images[args.image]
@@ -556,6 +576,10 @@ class CourseTools:
         self.started = time.monotonic()
         self.visual_calls = 0
         self.view: ToolView | None = None
+        self._read_pages: dict[tuple[str, str], dict] = {}
+        self._read_blocks: dict[tuple[str, str], dict] = {}
+        self._seen_read_pages: set[tuple[str, str]] = set()
+        self.shown_pages: list[dict] = []
 
     async def check_access(self, document_ids=()) -> None:
         """The session is live and each document still readable (tools.check_access)."""
@@ -623,6 +647,130 @@ class CourseTools:
         """The course documents of this run with their handles (ToolView.catalogue)."""
         return (await self._load_view()).catalogue()
 
+    def _remember_read(self, raw_args: dict, result: dict) -> None:
+        """Remember pages and blocks returned in full so repeated reads do not
+        re-query or re-inject duplicate text into the conversation."""
+        doc_id = str(raw_args['document_id'])
+        items = result.get('items') or []
+        ids = result.get('item_evidence_ids') or []
+        page_ref = result.get('page') or (items[0].get('page') if items else None)
+        if page_ref and page_ref.get('page_id'):
+            self._seen_read_pages.add((doc_id, str(page_ref['page_id'])))
+        if raw_args.get('page_id'):
+            self._seen_read_pages.add((doc_id, str(raw_args['page_id'])))
+        page_img = (self.view.image(page_ref['preview_asset_id'], page_ref['page_id'])
+                    if page_ref and page_ref.get('preview_asset_id') else None)
+
+        for idx, item in enumerate(items):
+            if _page_furniture(item):
+                continue
+            block_id = item.get('block_id')
+            if not block_id:
+                continue
+            complete = item.get('returned_complete_block')
+            if complete is None:
+                rng = item.get('range') or {}
+                length = item.get('block_length')
+                complete = (rng.get('start') == 0 and length is not None and rng.get('end') == length)
+            if not complete:
+                continue
+            item_page = item.get('page') or page_ref
+            item_page_id = item_page.get('page_id') if item_page else None
+            item_page_img = (self.view.image(item_page['preview_asset_id'], item_page_id)
+                             if item_page and item_page.get('preview_asset_id') else page_img)
+            images = [self.view.image(a['asset_id']) for a in item.get('assets') or [] if a.get('asset_id')]
+            self._read_blocks[(doc_id, str(block_id))] = {
+                'handle': self.view.block(doc_id, block_id, item_page_id),
+                'evidence_id': ids[idx] if idx < len(ids) else None,
+                'kind': item.get('type'),
+                'images': images,
+                'page_image': item_page_img,
+                'incomplete_source': item.get('source_completeness') not in (None, 'complete'),
+            }
+
+        if (raw_args.get('page_id') and not raw_args.get('cursor')
+                and not result.get('truncated') and not result.get('next_cursor')):
+            page_id = str(raw_args['page_id'])
+            self._read_pages[(doc_id, page_id)] = {
+                'handle': self.view.page(page_id, doc_id),
+                'evidence_ids': list(dict.fromkeys(i for i in ids if i)),
+                'page_image': page_img,
+            }
+
+    def _cached_read(self, name: str, raw_args: dict) -> str | None:
+        """Short pointer when a page or block was already returned in full."""
+        if name != 'read' or any(k in raw_args for k in ('cursor', 'start', 'end')):
+            return None
+        doc_id = str(raw_args['document_id'])
+        if 'page_id' in raw_args:
+            info = self._read_pages.get((doc_id, str(raw_args['page_id'])))
+            if not info:
+                return None
+            ev = ', '.join(f'[{i}]' for i in info['evidence_ids'][:8])
+            if len(info['evidence_ids']) > 8:
+                ev += ', …'
+            cite = f' ({ev})' if ev else ''
+            img = f' Use view_image on {info["page_image"]} to inspect a figure.' if info['page_image'] else ''
+            return f'already read {info["handle"]} in full above{cite}; do not re-read.{img}'
+        if 'block_id' in raw_args:
+            info = self._read_blocks.get((doc_id, str(raw_args['block_id'])))
+            if not info:
+                return None
+            cite = f' ([{info["evidence_id"]}])' if info['evidence_id'] else ''
+            if info['kind'] == 'figure' or info['incomplete_source'] or info['images']:
+                target = ', '.join(info['images']) or info['page_image']
+                img = f' Use view_image on {target} to inspect the figure.' if target else ''
+            else:
+                img = ''
+            return f'already read {info["handle"]} in full above{cite}; do not re-read.{img}'
+        return None
+
+    def _show_page(self, raw_args: dict, arguments: dict) -> tuple[str, bool]:
+        """Record a read course slide to display below the answer (zero VLM cost)."""
+        row = {'event': 'tool', 'name': 'show_page', 'arguments': raw_args,
+               'model_arguments': arguments, 'dispatched': False, 'elapsed_seconds': 0.0}
+        self.trace.append(row)
+        limit = self._limit_error('show_page', time.monotonic())
+        if limit is not None:
+            row['ok'], row['result'] = False, limit
+            row['view'] = text = error_text(limit)
+            return text, False
+        doc_id, page_id, page_no = raw_args['document_id'], raw_args['page_id'], raw_args['page_no']
+        handle = self.view.page(page_id, doc_id)
+        if (doc_id, page_id) not in self._seen_read_pages:
+            err = {'ok': False, 'error': {'code': 'invalid_arguments',
+                                          'message': f'read {handle} before showing it to the student'}}
+            row['ok'], row['result'] = False, err
+            row['view'] = text = error_text(err)
+            return text, False
+        rev_id = self.scope.snapshot_revisions.get(UUID(doc_id))
+        if rev_id is None:
+            err = {'ok': False, 'error': {'code': 'not_found'}}
+            row['ok'], row['result'] = False, err
+            row['view'] = text = error_text(err)
+            return text, False
+        caption = raw_args.get('caption')
+        for existing in self.shown_pages:
+            if existing['document_id'] == doc_id and existing['page_no'] == page_no:
+                if caption:
+                    existing['caption'] = caption
+                row['ok'], row['result'] = True, {'ok': True, 'already_shown': True}
+                row['view'] = text = f'already showing {handle} below the answer.'
+                return text, True
+        if len(self.shown_pages) >= MAX_SHOWN_PAGES:
+            err = {'ok': False, 'error': {'code': 'show_page_limit',
+                                          'message': f'at most {MAX_SHOWN_PAGES} course pages per answer'}}
+            row['ok'], row['result'] = False, err
+            row['view'] = text = error_text(err)
+            return text, False
+        filename = self.view.filenames.get(doc_id, 'unknown document')
+        entry = {'document_id': doc_id, 'revision_id': str(rev_id), 'filename': filename,
+                 'page_no': page_no, 'caption': caption}
+        self.shown_pages.append(entry)
+        row['ok'], row['result'] = True, {'ok': True, 'shown_page': entry}
+        row['view'] = text = f'shown {handle} · {filename} · page {page_no} (will appear below your answer)'
+        return text, True
+
     async def call(self, name: str, arguments: dict) -> tuple[str, bool]:
         """One model call with handles: translate, execute, render compact text."""
         await self._load_view()
@@ -645,10 +793,28 @@ class CourseTools:
                 'ok': False, 'error': {'code': 'invalid_arguments', 'message': str(exc)}}
             raw = {}
         else:
+            if name == 'show_page':
+                return self._show_page(raw, arguments)
+            cached = self._cached_read(name, raw)
+            if cached is not None:
+                row = {'event': 'tool', 'name': name, 'arguments': raw,
+                       'model_arguments': arguments, 'dispatched': False,
+                       'cached': True, 'elapsed_seconds': 0.0}
+                self.trace.append(row)
+                limit = self._limit_error(name, time.monotonic())
+                if limit is not None:
+                    row['ok'], row['result'] = False, limit
+                    row['view'] = text = self.view.render(name, raw, limit)
+                    return text, False
+                row['ok'], row['result'] = True, {'ok': True, 'cached': True}
+                row['view'] = cached
+                return cached, True
             result = await self.execute(name, raw)
             row = self.trace[-1]
             row['model_arguments'] = arguments
         row['view'] = text = self.view.render(name, raw, result)
+        if name == 'read' and result.get('ok'):
+            self._remember_read(raw, result)
         return text, bool(result.get('ok'))
 
     async def _grep_all(self, arguments: dict) -> dict:
