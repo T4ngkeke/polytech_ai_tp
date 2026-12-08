@@ -23,7 +23,14 @@ def test_a_tool_call_is_described_in_a_few_fields():
         {'tool': 'execute_code', 'ok': True}
     assert step_of('execute_code', '{}', '{"error": "timeout"}')['ok'] is False
     assert step_of('create_tasks', '{}', 'ok') is None
-    assert step_of('read', 'not json', 'error: invalid_arguments') == {'tool': 'read', 'file': None, 'page': None, 'ok': False}
+    # A refused read is not shown; the page list of open names its file.
+    assert step_of('read', 'not json', 'error: invalid_arguments') is None
+    assert step_of('open', '{"document": "d5"}', 'error: research_budget_exhausted') is None
+    assert step_of('open', '{"document": "d5"}', 'pages of d5 (Cours BD · 2020.pdf, 15 pages)\nd5.p1: x') == \
+        {'tool': 'open', 'file': 'Cours BD · 2020.pdf', 'ok': True}
+    # read with a cursor of open continues the page list (ToolView.follow_cursor).
+    assert step_of('read', '{"cursor": "c1", "document": "d1"}', 'pages of d1 (cours.pdf, 81 pages)\nd1.p9: x') == \
+        {'tool': 'open', 'file': 'cours.pdf', 'ok': True}
 
 
 @pytest.mark.asyncio
@@ -129,3 +136,9 @@ async def test_a_follow_up_failure_does_not_follow_the_answer_with_an_error(pg_s
             'session_id': str(chat.id), 'message': 'Bonjour', 'client_request_id': str(uuid.uuid4())})
     names = [name for name, _ in events(response.text)]
     assert 'done' in names and 'error' not in names and 'follow_ups' not in names
+
+
+def test_a_read_of_several_pages_is_one_step_naming_them():
+    text = 'd1.p9 · cours.pdf · page 9 of 81 · next d1.p10\n[E1] a\n\nd1.p10 · cours.pdf · page 10 of 81\n[E2] b'
+    assert step_of('read', '{"pages": ["d1.p9", "d1.p10"]}', text) == \
+        {'tool': 'read', 'file': 'cours.pdf', 'page': '9, 10', 'ok': True}

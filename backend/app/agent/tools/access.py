@@ -91,7 +91,7 @@ class ViewImageArgs(Args):
     question: StrictStr = Field(min_length=1, max_length=500)
 
 
-MAX_SEARCH_OUTPUT_CHARS = 8000
+MAX_SEARCH_OUTPUT_CHARS = 16000
 
 SCHEMAS: dict[str, type[Args]] = {
     'search': SearchArgs, 'open': OpenArgs,

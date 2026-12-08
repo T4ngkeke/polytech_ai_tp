@@ -41,7 +41,7 @@ EARLIER_MESSAGES = 3
 EARLIER_CHARS = 300
 LAST_HEAD, LAST_TAIL = 1200, 300   # a long message is mostly pasted code
 RULES_CHARS = 4000
-ASK_TOKENS = 8
+ASK_TOKENS = 16
 ASK_SECONDS = 15
 NAME = re.compile(r"[A-Za-z][A-Za-z ()'-]{1,40}")
 

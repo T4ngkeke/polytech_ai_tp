@@ -382,14 +382,14 @@ class TestLLMConfig:
 
     async def test_history_context_percent_roundtrip(self, admin_client):
         """The share of the model context the chat history may use is
-        admin-configurable (0-50) and survives a GET after PUT."""
+        admin-configurable (0-70) and survives a GET after PUT."""
         base = {"base_url": "http://main/v1", "api_key": "k", "model": "m"}
         resp = await admin_client.put("/api/admin/llm/config", json={**base, "history_context_percent": "20"})
         assert resp.status_code == 200
         got = (await admin_client.get("/api/admin/llm/config")).json()
         assert got["history_context_percent"] == "20"
-        assert got["research_limits"]["history_context_percent"] == {"default": 30, "min": 0, "max": 50}
-        resp = await admin_client.put("/api/admin/llm/config", json={**base, "history_context_percent": "51"})
+        assert got["research_limits"]["history_context_percent"] == {"default": 50, "min": 0, "max": 70}
+        resp = await admin_client.put("/api/admin/llm/config", json={**base, "history_context_percent": "71"})
         assert resp.status_code == 422
         assert "context_max_tokens" not in got
 
@@ -441,7 +441,7 @@ class TestLLMConfig:
         got = (await admin_client.get("/api/admin/llm/config")).json()
         assert got["agent_max_tool_calls"] == "20" and got["agent_total_seconds"] == "180"
         assert got["agent_max_visual_calls"] == ""  # default
-        for bad in ("0", "41", "eight"):
+        for bad in ("0", "81", "eight"):
             resp = await admin_client.put("/api/admin/llm/config", json={
                 "base_url": "http://main/v1", "api_key": "k", "model": "m",
                 "agent_max_tool_calls": bad,
@@ -450,9 +450,10 @@ class TestLLMConfig:
         got = (await admin_client.get("/api/admin/llm/config")).json()
         assert got["agent_max_tool_calls"] == "20"
         # The form shows each default and range from the backend.
-        assert got["research_limits"]["agent_max_tool_calls"] == {"default": 30, "min": 1, "max": 40}
-        assert got["research_limits"]["agent_max_input_tokens"]["default"] == 36000
-        assert len(got["research_limits"]) == 7 and "tp_context_percent" not in got["research_limits"]
+        assert got["research_limits"]["agent_max_tool_calls"] == {"default": 40, "min": 1, "max": 80}
+        assert got["research_limits"]["agent_max_code_calls"] == {"default": 12, "min": 1, "max": 30}
+        assert got["research_limits"]["agent_max_input_tokens"]["default"] == 160000
+        assert len(got["research_limits"]) == 8 and "tp_context_percent" not in got["research_limits"]
         # An empty value goes back to the default.
         resp = await admin_client.put("/api/admin/llm/config", json={
             "base_url": "http://main/v1", "api_key": "k", "model": "m", "agent_max_tool_calls": "",

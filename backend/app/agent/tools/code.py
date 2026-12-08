@@ -52,7 +52,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 logger = logging.getLogger(__name__)
 
-MAX_CODE_CALLS = 5
+MAX_CODE_CALLS = 12
 # One run, from the event to the result. The page allows 180 s to load Python
 # and the imported packages (served by our nginx; slow links) and then 50 s to
 # run (frontend/src/lib/python.js LOAD_SECONDS, RUN_SECONDS), so it answers
@@ -64,7 +64,7 @@ SERVER_CODE_TIMEOUT = 120.0
 CODE_MAX_CHARS = 20_000
 # Each of stdout, stderr and result, as stored and as the model reads it.
 STORED_OUTPUT_CHARS = 20_000
-MODEL_OUTPUT_CHARS = 4_000
+MODEL_OUTPUT_CHARS = 12_000
 MAX_IMAGES = 4
 IMAGE_MAX_BYTES = 5 * 1024 * 1024
 IMAGE_LINE = 'data:image/png;base64,'
@@ -91,8 +91,9 @@ def _code_note(where: str) -> str:
             'Besides the standard library, only these packages exist: numpy, matplotlib, pandas, '
             'scipy, sympy, networkx, scikit-learn, statsmodels, sqlite3. Do not install packages: pip, '
             'subprocess and micropip are not available; input() does not work, so give values in the '
-            'code. Use it to compute or check what the answer says, and to draw a figure the student '
-            'asked for. Print meaningful outputs. A matplotlib figure shown with plt.show() appears to '
+            'code. Always use it to compute or verify non-trivial calculations, recurrences, tables, '
+            'permutations, or numerical/signal-processing algorithms on a quick synthetic test instead '
+            'of computing by hand, and to draw a figure the student asked for. Print meaningful outputs. A matplotlib figure shown with plt.show() appears to '
             'the student below your text, at the end of the answer, never above it; the code and the '
             'printed output stay in the steps above the answer, closed. So the answer states the result '
             'and does not paste the code that ran, nor point to code "above". Only when the student asks '

@@ -50,9 +50,9 @@ logger = logging.getLogger(__name__)
 
 SUMMARY_OPEN = '<conversation_summary>'
 SUMMARY_CLOSE = '</conversation_summary>'
-SUMMARY_MAX_CHARS = 6000
-MESSAGE_MAX_CHARS = 4000          # each message given to the summary call
-COMPACTED_MAX_CHARS = 80_000      # all the messages being compacted
+SUMMARY_MAX_CHARS = 16_000
+MESSAGE_MAX_CHARS = 16_000        # each message given to the summary call
+COMPACTED_MAX_CHARS = 240_000     # all the messages being compacted
 FALLBACK_MESSAGE_CHARS = 500
 FALLBACK_MAX_CHARS = 4000
 
@@ -109,7 +109,7 @@ async def summarize(model, previous: str | None, compacted: list[dict], recent: 
               .replace('{compacted}', _render(compacted, COMPACTED_MAX_CHARS))
               .replace('{recent}', _render(recent[-4:])))
     try:
-        reply = await model([{'role': 'user', 'content': prompt}], 1500, timeout, purpose='context_compaction')
+        reply = await model([{'role': 'user', 'content': prompt}], 4000, timeout, purpose='context_compaction')
         text = (reply.content or '').strip()
         if text and not reply.tool_calls:
             return text[:SUMMARY_MAX_CHARS]

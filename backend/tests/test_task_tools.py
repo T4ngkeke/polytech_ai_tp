@@ -63,7 +63,7 @@ async def test_the_runner_keeps_the_list_outside_the_course_budget():
 class Offered(Script):
     """Records the tool names offered at each call."""
 
-    async def __call__(self, messages, max_output, timeout, *, tools=None, purpose=''):
+    async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose=''):
         self.names = getattr(self, 'names', []) + [{t['function']['name'] for t in tools or []}]
         return await super().__call__(messages, max_output, timeout, tools=tools, purpose=purpose)
 

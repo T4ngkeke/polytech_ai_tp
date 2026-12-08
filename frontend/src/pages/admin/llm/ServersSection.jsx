@@ -3,9 +3,11 @@
  * the shared key, one row per server with its test result, and "Add a server"
  * for a second chat model. State lives in LlmConfigTab.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Icon from '../../../components/Icon';
-import { serverProblem, serverUrl, testState, usedFor } from '../../../lib/llmSettings';
+import {
+  MODEL_PARAM_LIMITS, REASONING_OPTIONS, paramsSummary, readParams, serverProblem, serverUrl, testState, usedFor,
+} from '../../../lib/llmSettings';
 import { useT } from '../../../lib/i18n';
 import { Card, Switch } from './parts';
 
@@ -70,6 +72,33 @@ function KeyBox({ st, set }) {
   );
 }
 
+function ParamNumber({ id, label, value, spec, onChange }) {
+  const [text, setText] = useState(value == null ? '' : String(value));
+  useEffect(() => { setText(value == null ? '' : String(value)); }, [value]);
+  const valid = (raw) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return true;
+    const n = Number(trimmed);
+    if (Number.isNaN(n) || n < spec.min || n > spec.max) return false;
+    return !spec.integer || Number.isInteger(n);
+  };
+  const ok = valid(text);
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="text-[12.5px] text-cream-muted">{label}</span>
+      <input id={id} inputMode={spec.integer ? 'numeric' : 'decimal'} aria-invalid={!ok}
+        placeholder={spec.placeholder} value={text}
+        onChange={(e) => {
+          const v = e.target.value;
+          setText(v);
+          if (!v.trim()) onChange(null);
+          else if (valid(v)) onChange(Number(v.trim()));
+        }}
+        className={`${input} tabular-nums${ok ? '' : ' !border-danger'}`} />
+    </label>
+  );
+}
+
 function ServerRow({ st, set, server: s, result, onTest }) {
   const t = useT();
   const [opened, setOpen] = useState(false);
@@ -85,6 +114,9 @@ function ServerRow({ st, set, server: s, result, onTest }) {
     servers: p.servers.map((x) => (x.id === s.id ? { ...x, [field]: e.target.value } : x)) }));
   const setOwn = (on) => set((p) => ({ ...p,
     servers: p.servers.map((x) => (x.id === s.id ? { ...x, ownKey: on } : x)) }));
+  const setParam = (field, value) => set((p) => ({ ...p,
+    servers: p.servers.map((x) => (x.id === s.id ? { ...x, params: { ...readParams(x.params), [field]: value } } : x)) }));
+  const summary = s.kind === 'chat' ? paramsSummary(s.params) : '';
   // A feature still set to this server (image views while off) goes back to the main model.
   const remove = () => set((p) => ({ ...p, servers: p.servers.filter((x) => x.id !== s.id),
     use: Object.fromEntries(Object.entries(p.use).map(([k, v]) => [k, v === s.id ? 'main' : v])) }));
@@ -102,6 +134,7 @@ function ServerRow({ st, set, server: s, result, onTest }) {
           </p>
           <p className="mt-0.5 text-[13px] text-cream-muted">
             {used.length ? t('a.llm.usedFor', { list: used.map((u) => t(USED_KEY[u] || u)).join(', ') }) : <span className="text-gold">{t('a.llm.notUsed')}</span>}
+            {summary ? ` · ${summary}` : ''}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 md:justify-end">
@@ -143,6 +176,41 @@ function ServerRow({ st, set, server: s, result, onTest }) {
                 placeholder={t('a.llm.ownKeyPlaceholder')} />
             )}
           </div>
+          {s.kind === 'chat' && (
+            <div className="flex flex-col gap-2.5 rounded-xl border border-border-subtle bg-ink-surface/40 p-3 md:col-span-2">
+              <div>
+                <p className="text-[13px] font-medium text-cream">{t('a.llm.paramsTitle')}</p>
+                <p className="text-[12.5px] text-cream-muted">{t('a.llm.paramsHelp')}</p>
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[12.5px] text-cream-muted">{t('a.llm.reasoning')}</span>
+                  <select id={`llm-reasoning-${s.id}`} className={input}
+                    value={readParams(s.params).reasoning_effort}
+                    onChange={(e) => setParam('reasoning_effort', e.target.value)}>
+                    {REASONING_OPTIONS.map((opt) => (
+                      <option key={opt || 'default'} value={opt}>{t(`a.llm.reasoning.${opt || 'default'}`)}</option>
+                    ))}
+                  </select>
+                </label>
+                <ParamNumber id={`llm-maxout-${s.id}`} label={t('a.llm.maxOutput')}
+                  value={readParams(s.params).max_output_tokens} spec={MODEL_PARAM_LIMITS.max_output_tokens}
+                  onChange={(v) => setParam('max_output_tokens', v)} />
+                <ParamNumber id={`llm-temp-${s.id}`} label={t('a.llm.temperature')}
+                  value={readParams(s.params).temperature} spec={MODEL_PARAM_LIMITS.temperature}
+                  onChange={(v) => setParam('temperature', v)} />
+                <ParamNumber id={`llm-topp-${s.id}`} label="Top P"
+                  value={readParams(s.params).top_p} spec={MODEL_PARAM_LIMITS.top_p}
+                  onChange={(v) => setParam('top_p', v)} />
+                <ParamNumber id={`llm-topk-${s.id}`} label={t('a.llm.topK')}
+                  value={readParams(s.params).top_k} spec={MODEL_PARAM_LIMITS.top_k}
+                  onChange={(v) => setParam('top_k', v)} />
+                <ParamNumber id={`llm-pp-${s.id}`} label={t('a.llm.presencePenalty')}
+                  value={readParams(s.params).presence_penalty} spec={MODEL_PARAM_LIMITS.presence_penalty}
+                  onChange={(v) => setParam('presence_penalty', v)} />
+              </div>
+            </div>
+          )}
           {extra && (
             <div className="flex flex-wrap items-center gap-2 md:col-span-2">
               <button type="button" className={`${button} !text-danger`} disabled={used.length > 0} onClick={remove}>{t('a.llm.remove')}</button>
@@ -159,7 +227,7 @@ function ServerRow({ st, set, server: s, result, onTest }) {
 export default function ServersSection({ st, set, results, test }) {
   const t = useT();
   const addServer = () => set((p) => ({ ...p, servers: [...p.servers,
-    { id: `new-${Date.now()}`, kind: 'chat', name: t('a.llm.secondChat'), url: '', model: '', ownKey: false, key: '' }] }));
+    { id: `new-${Date.now()}`, kind: 'chat', name: t('a.llm.secondChat'), url: '', model: '', ownKey: false, key: '', params: readParams(null) }] }));
   // As many as the backend keeps (schemas.LLMConfigRequest.chat_servers).
   const full = st.servers.filter((s) => s.kind === 'chat' && s.id !== 'main').length >= 20;
   return (

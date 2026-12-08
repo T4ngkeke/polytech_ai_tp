@@ -146,7 +146,9 @@ def make_describe(settings: CaptionSettings) -> DescribeFn:
     endpoint = settings.endpoint
     client = AsyncOpenAI(base_url=endpoint.base_url, api_key=endpoint.api_key or 'local',
                          timeout=settings.budget_seconds, max_retries=0)
-    extra = {'chat_template_kwargs': {'enable_thinking': False}}
+    effort = (endpoint.reasoning_effort or '').strip().lower()
+    extra = ({'reasoning_effort': 'none'} if effort in {'none', 'low', 'medium', 'high', 'xhigh'}
+             else {'chat_template_kwargs': {'enable_thinking': False}})
     if settings.priority is not None:
         extra['priority'] = settings.priority
 

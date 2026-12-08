@@ -77,7 +77,7 @@ _memory_reviews: set[asyncio.Task] = set()
 KEEPALIVE_SECONDS = 15
 # Messages read for the history; its size limit (agent/context/history.py) decides
 # how many are sent.
-HISTORY_MESSAGES = 400
+HISTORY_MESSAGES = 1000
 
 
 def language_model(agent: Endpoint):
@@ -276,8 +276,8 @@ async def chat_stream(
     exam_mode = bool(await db.scalar(select(Class.exam_mode).where(Class.id == class_id)))
     # The research model is the AGENT_* endpoint (default: the main LLM);
     # view_image uses the VLM_* endpoint and is off when no VLM_MODEL is set.
-    agent = Endpoint(llm_config['agent_base_url'],
-                     llm_config['agent_api_key'], llm_config['agent_model'])
+    agent = llm_config.get('agent_endpoint') or Endpoint(
+        llm_config['agent_base_url'], llm_config['agent_api_key'], llm_config['agent_model'])
     if not agent.model or not agent.base_url:
         raise HTTPException(503, 'agent_model_not_configured')
     # The history may use a share of the model's context (agent/context/history.py).
@@ -416,7 +416,8 @@ async def chat_stream(
         code_tools = (agent_code.CodeTools(current_user.id, code_event,
                                            server=(agent_code.ServerPython(settings.PYTHON_RUNNER_URL)
                                                    if settings.PYTHON_RUNNER_URL else None),
-                                           save_image=save_code_image) if run_code else None)
+                                           save_image=save_code_image,
+                                           max_calls=limits.code_calls) if run_code else None)
         yield f"event: status\ndata: {json.dumps({'phase': 'thinking', 'exam_mode': exam_mode})}\n\n"
         preparing = asyncio.create_task(prepare())
         try:

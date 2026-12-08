@@ -62,6 +62,7 @@ from backend.app.schemas import (
     LabResponse,
     LLMConfigRequest,
     LLMConfigResponse,
+    ModelParams,
     PruneRequest,
     PruneResponse,
     ServerCheckRequest,
@@ -300,12 +301,25 @@ _LLM_CONFIG_STR_FIELDS: dict[str, str] = {
     # Research agent limits (see research_service.ResearchLimits).
     "agent_max_tool_calls": "AGENT_MAX_TOOL_CALLS",
     "agent_max_visual_calls": "AGENT_MAX_VISUAL_CALLS",
+    "agent_max_code_calls": "AGENT_MAX_CODE_CALLS",
     "agent_research_seconds": "AGENT_RESEARCH_SECONDS",
     "agent_total_seconds": "AGENT_TOTAL_SECONDS",
     "agent_call_seconds": "AGENT_CALL_SECONDS",
     "agent_max_input_tokens": "AGENT_MAX_INPUT_TOKENS",
     "history_context_percent": "HISTORY_CONTEXT_PERCENT",
 }
+
+
+def _main_params(raw: str) -> ModelParams:
+    """The stored MAIN_MODEL_PARAMS JSON; unreadable values fall back to defaults."""
+    try:
+        data = json.loads(raw) if raw else {}
+    except ValueError:
+        return ModelParams()
+    try:
+        return ModelParams.model_validate(data if isinstance(data, dict) else {})
+    except ValueError:
+        return ModelParams()
 
 
 def _chat_servers(raw: str) -> list[ChatServer]:
@@ -328,7 +342,7 @@ def _chat_servers(raw: str) -> list[ChatServer]:
 # ===================================================================
 
 
-@router.get("/llm/config", response_model=LLMConfigResponse)
+@router.get("/llm/config", response_model=LLMConfigResponse, response_model_exclude_none=True)
 async def get_llm_config(
     _admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db, scope="function"),
@@ -343,6 +357,7 @@ async def get_llm_config(
     payload = {
         field: configs.get(key, "") for field, key in _LLM_CONFIG_STR_FIELDS.items()
     }
+    payload["main_params"] = _main_params(configs.get("MAIN_MODEL_PARAMS", ""))
     payload["chat_servers"] = _chat_servers(configs.get("CHAT_SERVERS", ""))
     # Token weights: reuse the single source of truth for parsing + defaults.
     routing = resolve_model_routing(configs)
@@ -398,7 +413,7 @@ def _check_caption_fields(body) -> None:
                                 f"{field} must be a whole number from {low} to {high}")
 
 
-@router.put("/llm/config", response_model=LLMConfigResponse)
+@router.put("/llm/config", response_model=LLMConfigResponse, response_model_exclude_none=True)
 async def update_llm_config(
     body: LLMConfigRequest,
     _admin: User = Depends(require_admin),
@@ -422,11 +437,15 @@ async def update_llm_config(
         value = getattr(body, field)
         if value is not None:
             await _upsert_config(db, key, value)
+    if body.main_params is not None:
+        await _upsert_config(db, "MAIN_MODEL_PARAMS", json.dumps(body.main_params.model_dump(exclude_none=True)))
     if body.chat_servers is not None:
         ids = [s.id for s in body.chat_servers]
         if len(set(ids)) != len(ids):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "chat_servers ids must differ")
-        await _upsert_config(db, "CHAT_SERVERS", json.dumps([s.model_dump() for s in body.chat_servers]))
+        await _upsert_config(
+            db, "CHAT_SERVERS", json.dumps([s.model_dump(exclude_none=True) for s in body.chat_servers])
+        )
     if body.token_alpha is not None:
         await _upsert_config(db, "TOKEN_ALPHA", str(body.token_alpha))
     if body.token_beta is not None:

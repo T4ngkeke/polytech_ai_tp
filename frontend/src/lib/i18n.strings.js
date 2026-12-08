@@ -120,6 +120,7 @@ const S = {
   'step.found': { zh: '找到 {n} 处', fr: '{n} résultat(s)', en: '{n} found' },
   'step.grep': { zh: '在课程里查找“{q}”', fr: 'Recherche exacte « {q} »', en: 'Looked for "{q}"' },
   'step.read': { zh: '阅读 {file} 第 {page} 页', fr: 'Lu {file}, page {page}', en: 'Read {file}, page {page}' },
+  'step.open': { zh: '查看 {file} 的页目录', fr: 'Parcouru la liste des pages de {file}', en: 'Looked at the page list of {file}' },
   'step.readFailed': { zh: '没能打开这一页', fr: "Page non ouverte", en: 'Could not open the page' },
   'step.image': { zh: '查看图片 {file}', fr: "Regardé l'image {file}", en: 'Looked at the image {file}' },
   'step.web': { zh: '联网搜索“{q}”', fr: 'Web : « {q} »', en: 'Web: "{q}"' },

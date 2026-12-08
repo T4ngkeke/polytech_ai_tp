@@ -20,10 +20,11 @@ class Script:
     def __init__(self, *steps):
         self.steps, self.seen, self.with_tools, self.purposes = list(steps), [], [], []
 
-    async def __call__(self, messages, max_output, timeout, *, tools=None, purpose=''):
+    async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose=''):
         self.seen.append(json.loads(json.dumps(messages)))
         # The course tools, then ask_student and the task tools when offered.
-        self.with_tools.append(tools is not None and tools[:len(COURSE_TOOLS)] == COURSE_TOOLS)
+        self.with_tools.append(tools is not None and tool_choice != 'none'
+                               and tools[:len(COURSE_TOOLS)] == COURSE_TOOLS)
         self.purposes.append(purpose)
         step = self.steps.pop(0)
         if isinstance(step, str):
@@ -49,7 +50,7 @@ def test_research_limits_from_admin_values():
         'AGENT_MAX_TOOL_CALLS': ' 12 ', 'AGENT_MAX_VISUAL_CALLS': 'four',
         'AGENT_RESEARCH_SECONDS': '300', 'AGENT_TOTAL_SECONDS': '120',
         'AGENT_MAX_INPUT_TOKENS': '999999'})
-    assert (limits.tool_calls, limits.visual_calls, limits.input_tokens) == (12, 4, 36000)
+    assert (limits.tool_calls, limits.visual_calls, limits.code_calls, limits.input_tokens) == (12, 6, 12, 160000)
     # Research time never exceeds the total time.
     assert (limits.research_seconds, limits.total_seconds) == (120, 120)
 
@@ -276,10 +277,10 @@ async def test_a_new_reply_to_the_check_is_the_answer_and_is_not_checked_again()
 @pytest.mark.asyncio
 async def test_a_failed_check_keeps_the_reply():
     class Failing(Script):
-        async def __call__(self, messages, max_output, timeout, *, tools=None, purpose=''):
+        async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose=''):
             if purpose == 'answer_check':
                 raise ConnectionError('down')
-            return await super().__call__(messages, max_output, timeout, tools=tools, purpose=purpose)
+            return await super().__call__(messages, max_output, timeout, tools=tools, tool_choice=tool_choice, purpose=purpose)
     result = await ResearchRunner(CourseTools(ViewFixture()), Failing('Merci, à bientôt !')).run('Merci')
     assert result.answer == 'Merci, à bientôt !' and result.stop_reason == 'finished'
 
@@ -441,12 +442,12 @@ async def test_a_research_call_ends_with_the_research_time_and_the_answer_follow
     now, timeouts = [0.0], []
     model = Script([('read', {'page': 'd1.p10'})], 'Vin3 [E1].')
 
-    async def timed(messages, max_output, timeout, *, tools=None, purpose=''):
+    async def timed(messages, max_output, timeout, *, tools=None, tool_choice=None, purpose=''):
         timeouts.append(timeout)
         if len(timeouts) == 2:
             now[0] = 300.0
             raise TimeoutError
-        reply = await model(messages, max_output, timeout, tools=tools, purpose=purpose)
+        reply = await model(messages, max_output, timeout, tools=tools, tool_choice=tool_choice, purpose=purpose)
         now[0] = 295.0
         return reply
     result = await ResearchRunner(CourseTools(ViewFixture()), timed, clock=lambda: now[0],
@@ -465,12 +466,12 @@ async def test_the_model_clients_own_timeout_also_withdraws_the_tools():
     now, calls = [0.0], []
     model = Script([('read', {'page': 'd1.p10'})], 'Vin3 [E1].')
 
-    async def timed(messages, max_output, timeout, *, tools=None, purpose=''):
+    async def timed(messages, max_output, timeout, *, tools=None, tool_choice=None, purpose=''):
         calls.append(purpose)
         if len(calls) == 2:
             now[0] = 300.0
             raise APITimeoutError(request=httpx.Request('POST', 'http://model/v1/chat/completions'))
-        return await model(messages, max_output, timeout, tools=tools, purpose=purpose)
+        return await model(messages, max_output, timeout, tools=tools, tool_choice=tool_choice, purpose=purpose)
     result = await ResearchRunner(CourseTools(ViewFixture()), timed, clock=lambda: now[0],
                                   research_timeout=300, total_timeout=420, model_timeout=120).run('Q ?')
     assert calls == ['agent', 'agent', 'answer'] and result.answer == 'Vin3 [E1].'
@@ -490,8 +491,8 @@ async def test_calls_that_may_answer_stream_a_draft_and_a_tool_turn_withdraws_it
     drafts = []
 
     class Streaming(Script):
-        async def __call__(self, messages, max_output, timeout, *, tools=None, purpose='', on_text=None):
-            reply = await super().__call__(messages, max_output, timeout, tools=tools, purpose=purpose)
+        async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose='', on_text=None):
+            reply = await super().__call__(messages, max_output, timeout, tools=tools, tool_choice=tool_choice, purpose=purpose)
             self.streamed = getattr(self, 'streamed', []) + [on_text is not None]
             if on_text:
                 on_text('Je regarde. ' if reply.tool_calls else reply.content)
@@ -513,9 +514,9 @@ async def test_without_a_draft_callback_no_call_streams():
 
 class Offered(Script):
     """A Script that also records the tool names offered to each call."""
-    async def __call__(self, messages, max_output, timeout, *, tools=None, purpose=''):
+    async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose=''):
         self.offered = getattr(self, 'offered', []) + [[t['function']['name'] for t in tools or []]]
-        return await super().__call__(messages, max_output, timeout, tools=tools, purpose=purpose)
+        return await super().__call__(messages, max_output, timeout, tools=tools, tool_choice=tool_choice, purpose=purpose)
 
 
 ASK = ('ask_student', {'question': "Quel exercice 3 ?", 'options': ['Graphes, p. 12', 'SQL, p. 30']})
@@ -687,3 +688,38 @@ async def test_with_teacher_rules_the_tool_results_end_with_a_reminder():
     plain = Script([('read', {'page': 'd1.p10'})], 'Réponse [E1].')
     await ResearchRunner(CourseTools(ViewFixture()), plain).run('Q ?')
     assert 'Reminder:' not in [m for m in plain.seen[-1] if m['role'] == 'tool'][-1]['content']
+
+
+async def test_a_first_question_starts_with_one_search_and_its_best_pages_read():
+    model = Script('Vin3 = product(Vin1, Années) [E1].')
+    steps = []
+    result = await ResearchRunner(CourseTools(ViewFixture()), model, pre_read_pages=3,
+                                  on_step=steps.append).run('Produit cartésien ?')
+    assert result.stop_reason == 'finished' and result.model_calls == 1 and result.tool_calls == 2
+    seen = model.seen[0]
+    assert [m['role'] for m in seen] == ['system', 'user', 'assistant', 'tool', 'assistant', 'tool']
+    assert json.loads(seen[2]['tool_calls'][0]['function']['arguments']) == {'query': 'Produit cartésien ?'}
+    assert json.loads(seen[4]['tool_calls'][0]['function']['arguments']) == {'pages': ['d1.p9']}
+    assert [s['tool'] for s in steps] == ['search', 'read']
+    # A follow-up starts with nothing: its words alone often do not name the topic.
+    model = Script('Oui.')
+    await ResearchRunner(CourseTools(ViewFixture()), model, pre_read_pages=3).run(
+        'Et le suivant ?', history=[{'role': 'user', 'content': 'Q'}, {'role': 'assistant', 'content': 'A'}])
+    assert [m['role'] for m in model.seen[0]] == ['system', 'user', 'assistant', 'user']
+
+
+async def test_withdrawn_tools_stay_listed_so_the_prompt_keeps_its_start():
+    calls = []
+
+    class Recorder(Script):
+        async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose=''):
+            calls.append((tools, tool_choice))
+            return await super().__call__(messages, max_output, timeout, tools=tools,
+                                          tool_choice=tool_choice, purpose=purpose)
+    model = Recorder([('read', {'page': 'd1.p10'})], 'Réponse [E1].')
+    await ResearchRunner(CourseTools(ViewFixture()), model, max_tool_calls=1).run('Produit cartésien ?')
+    assert calls == [(calls[0][0], None), (calls[0][0], 'none')] and calls[0][0]
+    # Exam mode without files: no call has tools, so none are listed.
+    calls.clear()
+    await ResearchRunner(CourseTools(ViewFixture()), Recorder('Réponse.')).run('Q ?', exam_no_files=True)
+    assert calls == [(None, None)]

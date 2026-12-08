@@ -158,3 +158,34 @@ def test_main_own_key_goes_only_where_the_main_server_is_called():
 def test_no_main_own_key_is_the_shared_key():
     routing = resolve_model_routing({**_BASE, "MAIN_API_KEY": ""})
     assert routing.llm.api_key == routing.shared_key == routing.agent.api_key == "main-key"
+
+
+def test_per_server_model_params_attach_to_main_and_secondary_chat_servers():
+    import json
+    routing = resolve_model_routing({
+        **_BASE,
+        "MAIN_MODEL_PARAMS": json.dumps({"reasoning_effort": "off", "max_output_tokens": 8192, "temperature": 0.7}),
+        "CHAT_SERVERS": json.dumps([{
+            "id": "qwen4", "name": "Qwen4", "url": "http://qwen4/v1", "model": "qwen4-35b", "key": "",
+            "reasoning_effort": "high", "max_output_tokens": 16384, "temperature": 1.0,
+            "top_p": 0.95, "top_k": 20, "presence_penalty": 0.0,
+        }]),
+        "AGENT_BASE_URL": "http://qwen4/v1",
+        "AGENT_MODEL": "qwen4-35b",
+    })
+    assert routing.llm.reasoning_effort == "off" and routing.llm.max_output_tokens == 8192
+    assert routing.agent.reasoning_effort == "high"
+    assert routing.agent.max_output_tokens == 16384
+    assert routing.agent.temperature == 1.0 and routing.agent.top_p == 0.95
+    assert routing.agent.top_k == 20 and routing.agent.presence_penalty == 0.0
+
+
+def test_agent_inherits_main_model_params_when_using_main_server():
+    import json
+    routing = resolve_model_routing({
+        **_BASE,
+        "MAIN_MODEL_PARAMS": json.dumps({"reasoning_effort": "high", "max_output_tokens": 16384, "temperature": 1.0}),
+    })
+    assert routing.agent.reasoning_effort == "high"
+    assert routing.agent.max_output_tokens == 16384
+    assert routing.agent.temperature == 1.0

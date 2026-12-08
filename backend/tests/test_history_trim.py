@@ -81,7 +81,7 @@ def _turns(n: int, chars: int = 300) -> list[dict]:
 
 def test_budget_is_a_share_of_the_context():
     assert history_budget(131072, 30) == 39321
-    assert history_budget(None, 30) == 65536 * 30 // 100     # server did not say
+    assert history_budget(None, 30) == 131072 * 30 // 100    # server did not say
     assert history_budget(131072, 0) == 0
 
 

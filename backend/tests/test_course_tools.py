@@ -236,7 +236,7 @@ async def test_a_cursor_with_its_document_or_given_to_another_tool_still_continu
     assert course.trace[-1]['name'] == 'open'
     # A cursor with another anchor is still refused, and so is an unknown cursor.
     text, ok = await course.call('read', {'cursor': 'c1', 'page': 'd1.p10'})
-    assert not ok and 'exactly one of page, block or cursor' in text
+    assert not ok and 'exactly one of page, pages, block or cursor' in text
     text, ok = await course.call('read', {'cursor': 'c9'})
     assert not ok and "unknown read cursor 'c9'" in text
 
@@ -302,7 +302,7 @@ async def test_unknown_handle_is_refused_before_dispatch_and_takes_a_slot():
     text, ok = await course.call('read', {'page': 'd1.p99'})
     assert not ok and text.startswith("error: invalid_arguments (unknown page 'd1.p99'")
     text, ok = await course.call('read', {'block': 'b1', 'page': 'd1.p9'})
-    assert not ok and 'give exactly one of page, block or cursor' in text
+    assert not ok and 'give exactly one of page, pages, block or cursor' in text
     text, ok = await course.call('read', {'document_id': str(tools.doc), 'page_id': str(tools.p9)})
     assert not ok and 'invalid_arguments' in text
     assert tools.calls == [] and len(course.trace) == 3
@@ -343,8 +343,14 @@ async def test_copied_location_resolves_only_to_the_block_shown_there():
         assert ok and tools.calls[-1] == ('read', {'document_id': str(tools.doc), 'block_id': str(tools.text)})
     text, ok = await course.call('read', {'page': 'd1.p9 b1'})
     assert ok and tools.calls[-1] == ('read', {'document_id': str(tools.doc), 'page_id': str(tools.p9)})
+    # A block not shown on the page it names is never another block: the
+    # page is read when it exists, else the call is refused.
+    for unknown in ('d1.p10.b1', 'd1.p10.b7'):
+        text, ok = await course.call('read', {'block': unknown})
+        assert ok and tools.calls[-1] == ('read', {'document_id': str(tools.doc), 'page_id': str(tools.p10)})
     calls = len(tools.calls)
-    for bad in ({'block': 'd1.p10.b1'}, {'block': 'd2.b1'}, {'block': 'b1 extra'}, {'page': 'd1.p10 b1'}):
+    for bad in ({'block': 'd2.b1'}, {'block': 'b1 extra'}, {'page': 'd1.p10 b1'}, {'block': 'd1.p99.b7'},
+                {'block': 'd1.p10.b7', 'start': 0, 'end': 5}):
         text, ok = await course.call('read', bad)
         assert not ok and text.startswith('error: invalid_arguments')
     assert len(tools.calls) == calls
@@ -466,3 +472,17 @@ def test_an_unchecked_picture_description_says_so_in_search_and_read():
     item.update(description_origin='teacher', description_checked=True)
     assert 'description by teacher: graph TD A --> B' in view.render(
         'read', {'document_id': doc, 'page_id': page}, read)
+
+
+@pytest.mark.asyncio
+async def test_read_pages_reads_each_page_and_each_takes_a_slot():
+    tools = ViewFixture()
+    course = CourseTools(tools, max_tool_calls=20)
+    text, ok = await course.call('read', {'pages': ['d1.p9', 'd1.p10', 'd1.p9']})
+    assert ok and [c[1].get('page_id') for c in tools.calls] == [str(tools.p9), str(tools.p10)]
+    assert len(course.trace) == 2 and text.startswith('d1.p9 · ') and '\n\nd1.p10 · ' in text
+    # More than five, or pages with another target, is refused before dispatch.
+    for bad in ({'pages': [f'd1.p{n}' for n in range(1, 7)]}, {'pages': ['d1.p9'], 'page': 'd1.p10'}):
+        text, ok = await course.call('read', bad)
+        assert not ok and text.startswith('error: invalid_arguments')
+    assert len(tools.calls) == 2

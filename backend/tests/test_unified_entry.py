@@ -33,9 +33,10 @@ def test_how_an_answer_used_the_course():
 
 def test_deep_limits_add_room_within_the_admin_maximums():
     deep = deep_limits(ResearchLimits())
-    assert (deep.tool_calls, deep.visual_calls, deep.research_seconds, deep.total_seconds) == (40, 8, 600, 840)
-    capped = deep_limits(ResearchLimits(tool_calls=38, total_seconds=1200, research_seconds=1000))
-    assert (capped.tool_calls, capped.total_seconds, capped.research_seconds) == (40, 1800, 1800)
+    assert (deep.tool_calls, deep.visual_calls, deep.code_calls, deep.call_seconds,
+            deep.research_seconds, deep.total_seconds) == (60, 12, 24, 300, 840, 1320)
+    capped = deep_limits(ResearchLimits(tool_calls=75, code_calls=20, total_seconds=1200, research_seconds=1000))
+    assert (capped.tool_calls, capped.code_calls, capped.total_seconds, capped.research_seconds) == (80, 30, 1800, 1800)
 
 
 async def _chat(db, monkeypatch, tmp_path, steps):
@@ -49,7 +50,7 @@ async def _chat(db, monkeypatch, tmp_path, steps):
         def __init__(self, endpoint):
             pass
 
-        async def __call__(self, messages, max_output, timeout, *, tools=None, purpose='', on_text=None):
+        async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose='', on_text=None):
             seen.append(messages)
             return steps.pop(0)
     monkeypatch.setattr(chat_api, 'ResearchModel', FakeModel)

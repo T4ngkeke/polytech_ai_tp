@@ -674,7 +674,7 @@ One row per model, embedding or rerank call of a run.
 | --- | --- | --- |
 | call_id | UUID | Primary key. |
 | run_id | UUID | Foreign key to `agent_runs.id`. |
-| purpose | String(32) | `agent`, `answer`, `answer_check`, `citation_correction`, `answer_language`, `vision`, `embedding` or `rerank` (older runs of the removed Search and Direct modes also `search_query`, `search_answer`, `search_check`, `direct_answer`). |
+| purpose | String(32) | `agent`, `answer`, `answer_check`, `citation_correction`, `answer_language`, `retrieval_gate`, `vision`, `embedding` or `rerank` (older runs of the removed Search and Direct modes also `search_query`, `search_answer`, `search_check`, `direct_answer`). |
 | model | String(255) | |
 | input_tokens, output_tokens | Integer | Nullable. |
 | usage_source | String(16) | `actual`, `estimated` or `none`. |

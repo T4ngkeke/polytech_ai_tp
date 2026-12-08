@@ -65,7 +65,7 @@ async def test_a_question_about_the_answer_gets_no_course_tools_and_no_check():
 async def test_python_stays_when_the_student_turned_it_on():
     offered = []
 
-    async def model(messages, max_output, timeout, *, tools=None, purpose='', **_):
+    async def model(messages, max_output, timeout, *, tools=None, tool_choice=None, purpose='', **_):
         offered.append([t['function']['name'] for t in tools or []])
         return ModelReply('Plus simplement : on fait glisser un filtre sur l\'image.', [], 'flash-next', 100, 10)
     tools = ct.CodeTools('user', None)

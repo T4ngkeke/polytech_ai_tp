@@ -153,7 +153,7 @@ function makeComponents({ streaming, onCite, citeInfo, webSources, onRun }) {
           <button type="button" onClick={() => onCite(ids)}
             title={info ? `${info.filename} · p.${info.page}${info.text ? `\n${info.text}` : ''}` : ids}
             className="mx-0.5 inline-flex -translate-y-px items-center rounded-md bg-ink-surface px-1.5 align-baseline text-[11.5px] leading-5 text-cream-secondary hover:bg-ink-hover hover:text-cream cursor-pointer">
-            {children}
+            {info?.badge || children}
           </button>
         );
       }

@@ -45,6 +45,7 @@ async def get_llm_config(db: AsyncSession) -> dict:
         "agent_base_url": routing.agent.base_url,
         "agent_api_key": routing.agent.api_key,
         "agent_model": routing.agent.model,
+        "agent_endpoint": routing.agent,
         "vlm_base_url": routing.vlm.base_url,
         "vlm_api_key": routing.vlm.api_key,
         "vlm_model": routing.vlm.model,

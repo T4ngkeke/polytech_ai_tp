@@ -56,7 +56,7 @@ async def test_ask_language_returns_the_name_and_bills_its_purpose():
     model = Model('German')
     assert await ask_language(model, 'Was ist ein Zeiger?', None) == 'German'
     _, max_output, kwargs = model.seen[0]
-    assert max_output <= 10 and kwargs['purpose'] == 'answer_language'
+    assert max_output <= 24 and kwargs['purpose'] == 'answer_language'
 
 
 def test_the_sentence_names_the_language_or_stays_generic():

@@ -194,7 +194,7 @@ class ResearchUsage:
         """
         async def wrapped(messages: list[dict], max_output: int, timeout: float, *,
                           tools: list[dict] | None = None, purpose: str = 'agent',
-                          on_text=None) -> ModelReply:
+                          on_text=None, tool_choice: str | None = None) -> ModelReply:
             estimate = estimated_input(messages, tools)
             call_id = await self.reserve(run_id=run_id, purpose=purpose, model=model,
                 input_tokens=estimate, max_output_tokens=max_output,
@@ -203,7 +203,8 @@ class ResearchUsage:
             tick = time.monotonic()
             try:
                 reply = await call(messages, max_output, timeout, tools=tools, purpose=purpose,
-                                   **({'on_text': on_text} if on_text else {}))
+                                   **({'on_text': on_text} if on_text else {}),
+                                   **({'tool_choice': tool_choice} if tool_choice else {}))
             except BaseException as exc:
                 # Provider may have consumed the prompt before returning an
                 # error. Record the conservative estimate, not a fictitious 10.

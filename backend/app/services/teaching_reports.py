@@ -38,12 +38,12 @@ from backend.app.services import failure_log
 
 logger = logging.getLogger(__name__)
 
-MAX_QUESTIONS = 150          # the most recent questions go to the model
-QUESTION_CHARS = 300
+MAX_QUESTIONS = 600          # the most recent questions go to the model
+QUESTION_CHARS = 600
 MATCHED_PASSAGES = 3
 TOP_PAGES = 12
-MAX_OUTPUT = 1500
-CALL_SECONDS = 180
+MAX_OUTPUT = 4096
+CALL_SECONDS = 240
 STALE_AFTER = timedelta(minutes=10)
 PROBLEM_STOPS = {"budget_exhausted": "tool limit reached", "no_answer": "no answer"}
 

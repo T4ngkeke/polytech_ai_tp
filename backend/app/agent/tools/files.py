@@ -19,10 +19,10 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, Field, ValidationError
 
-READ_CHARS = 8_000          # one read: about 2,700 tokens of the reading room
+READ_CHARS = 24_000         # one read: about 8,000 tokens of the reading room
 GREP_MATCHES = 20
 GREP_LINE_CHARS = 300
-MAX_FILE_CALLS = 12
+MAX_FILE_CALLS = 25
 
 
 class ReadFileArgs(BaseModel):

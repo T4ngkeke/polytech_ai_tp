@@ -34,7 +34,7 @@ def scripted(*steps, log=None):
     """A model double: each step is an answer text or a list of (tool, arguments)."""
     steps = list(steps)
 
-    async def model(messages, max_output, timeout, *, tools=None, purpose=''):
+    async def model(messages, max_output, timeout, *, tools=None, tool_choice=None, purpose=''):
         if log is not None:
             log.append(purpose)
         step = steps.pop(0)

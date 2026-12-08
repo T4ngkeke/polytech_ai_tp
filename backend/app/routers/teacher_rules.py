@@ -166,7 +166,9 @@ async def check_rule_items(
     if len(active) < 2:
         return {"conflicts": []}
     config = await get_llm_config(db)
-    agent = Endpoint(config["agent_base_url"], config["agent_api_key"], config["agent_model"])
+    agent = config.get("agent_endpoint") or Endpoint(
+        config["agent_base_url"], config["agent_api_key"], config["agent_model"]
+    )
     if not agent.model or not agent.base_url:
         raise HTTPException(503, "rule_check_unavailable")
     try:

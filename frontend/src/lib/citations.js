@@ -118,6 +118,54 @@ export function linkWeb(markdown, ids) {
     }))).join('');
 }
 
+/** Short display stem of a course filename for compact multi-file citation pills. */
+export function shortFilename(filename, maxLen = 18) {
+  const stem = String(filename || 'Source').replace(/\.[^.\s]+$/, '');
+  return stem.length <= maxLen ? stem : `${stem.slice(0, maxLen - 1)}…`;
+}
+
+/** Human-readable pill text for a course citation: "p.46" (one file) or "DATA942 p.46" (several). */
+export function formatCiteBadge(info, multiDoc = false) {
+  if (!info || !Number.isInteger(info.page)) return '';
+  return multiDoc && info.filename ? `${shortFilename(info.filename)} p.${info.page}` : `p.${info.page}`;
+}
+
+/**
+ * Expand [E#] markers in copied plain text into readable page references
+ * ("(p.46)" or "(DATA942, p.46)") and append a Sources footer so pasted text
+ * stays verifiable outside the web UI. Code blocks and inline code stay intact.
+ */
+export function formatAnswerForCopy(markdown, citations = []) {
+  if (!markdown || !citations?.length) return markdown || '';
+  const byLabel = new Map();
+  const docs = new Set();
+  for (const c of citations) {
+    const pageNo = c.pdf_page_no ?? c.page_no;
+    if (!c.label || !Number.isInteger(pageNo) || pageNo < 1) continue;
+    byLabel.set(c.label, { filename: c.filename || 'Source', pageNo, key: `${c.document_id || c.filename}:${pageNo}` });
+    if (c.document_id || c.filename) docs.add(c.document_id || c.filename);
+  }
+  if (!byLabel.size) return markdown;
+  const multiDoc = docs.size > 1;
+  const expanded = markdown.split(/(```[\s\S]*?```|`[^`\n]*`)/).map((part, i) => (i % 2 ? part
+    : part.replace(CITATION_RUN, (run) => {
+      const groups = run.match(new RegExp(GROUP, 'g')).map((g) => g.slice(1, -1).split(/\s*[,;]\s*/));
+      const ids = groups.flat();
+      if (!ids.every((id) => byLabel.has(id))) return run;
+      const seen = new Map();
+      for (const id of ids) {
+        const ref = byLabel.get(id);
+        if (!seen.has(ref.key)) seen.set(ref.key, ref);
+      }
+      const items = [...seen.values()].map((ref) => (multiDoc ? `${ref.filename}, p.${ref.pageNo}` : `p.${ref.pageNo}`));
+      return `(${items.join('; ')})`;
+    }))).join('');
+  const grouped = groupCitations(citations);
+  if (!grouped.length) return expanded;
+  const lines = grouped.map((f) => `- ${f.filename}: ${f.pages.map((p) => `p.${p.pageNo}`).join(', ')}`);
+  return `${expanded.trimEnd()}\n\nSources:\n${lines.join('\n')}`;
+}
+
 /** The highlight boxes of one page: cited regions, merged when two labels share one. */
 export function pageHighlights(citations = [], pageNo, focusLabels = null) {
   const boxes = new Map();

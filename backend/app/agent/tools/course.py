@@ -59,10 +59,19 @@ class OpenView(ViewArgs):
         return self
 
 
+# Pages one read call may name (pages=[...]); each counts as one tool call.
+# On 2026-12-01 "what is this lesson about?" read 13 pages one per model turn,
+# about 2 s of model time each, though the prompt asked to read them together.
+READ_PAGES = 5
+
+
 class ReadView(ViewArgs):
     # document is redundant with a page or block handle; models often add it.
     document: StrictStr | None = Field(default=None, description='Optional; the document of the page or block.')
     page: StrictStr | None = Field(default=None, description='Page handle, e.g. d1.p20.')
+    pages: list[StrictStr] | None = Field(default=None, min_length=1, max_length=READ_PAGES,
+                                          description='Several page handles read in one call, '
+                                          'e.g. ["d1.p20", "d1.p21"].')
     block: StrictStr | None = Field(default=None, description='Block handle, e.g. d1.p20.b3.')
     start: int | None = Field(default=None, ge=0, strict=True, description='Block reads only.')
     end: int | None = Field(default=None, ge=0, strict=True, description='Block reads only.')
@@ -73,8 +82,8 @@ class ReadView(ViewArgs):
         # block="d1.p20.b3" with page="d1.p20" names one target twice: read the block.
         if self.block and self.page and self.block.strip().startswith(self.page.strip() + '.'):
             self.page = None
-        if sum(x is not None for x in (self.page, self.block, self.cursor)) != 1:
-            raise ValueError('give exactly one of page, block or cursor; '
+        if sum(x is not None for x in (self.page, self.pages, self.block, self.cursor)) != 1:
+            raise ValueError('give exactly one of page, pages, block or cursor; '
                              'a block on a page is written block="d1.p20.b3"')
         if (self.start is not None or self.end is not None) and self.block is None:
             raise ValueError('start and end only work with block')
@@ -112,7 +121,7 @@ VIEW_SCHEMAS: dict[str, type[ViewArgs]] = {
 DESCRIPTIONS = {
     'search': 'Find relevant course PDF locations using the course\'s own terms, in its language. Results are leads, not verified evidence. Read promising pages or blocks before citing them. Reformulate if necessary.',
     'open': 'List the pages of a course PDF with a short summary each, from its start or from a page handle. Use the returned cursor to continue.',
-    'read': 'Read verified course text of one page (page="d1.p20") or one block (block="d1.p20.b3"), or continue with a cursor (cursor="c1"); give exactly one of them. start/end apply only to block reads. Each returned line starts with its evidence ID, cite it as [E1]. A read can be incomplete; follow the cursor it names.',
+    'read': 'Read verified course text of one page (page="d1.p20"), of up to 5 pages at once (pages=["d1.p20", "d1.p21"]; each counts as one call) or of one block (block="d1.p20.b3"), or continue with a cursor (cursor="c1"); give exactly one of them. start/end apply only to block reads. Each returned line starts with its evidence ID, cite it as [E1]. A read can be incomplete; follow the cursor it names.',
     'grep': 'Find a literal pattern in one course document, or in all of them without a document; returns blocks to read. Matches are leads; read them before citing.',
     'view_image': 'Ask a vision model a narrow question about an image handle (a figure or a page image). The answer is visual evidence with uncertainties, not native PDF text.',
 }
@@ -333,13 +342,21 @@ class ToolView:
                 return {'document_id': document_id, 'page_id': page_id}
             return {'document_id': self._doc(args.document)}
         if name == 'read':
-            if args.page:
-                document_id, page_id = self._page(args.page)
-            else:
-                document_id, block_id = self._block(args.block)
+            page = args.page
+            if not page:
+                try:
+                    document_id, block_id = self._block(args.block)
+                except HandleError:
+                    # A block not shown in this run on a page that exists
+                    # (block="d8.p42.b20", made up from the page): read the page.
+                    _, page, _ = self._location(args.block)
+                    if page not in self.pages or args.start is not None or args.end is not None:
+                        raise
+            if page:
+                document_id, page_id = self.pages[page] if not args.page else self._page(page)
             if args.document and self._doc(args.document) != document_id:
                 raise HandleError(f'{args.page or args.block!r} is not in {args.document!r}')
-            if args.page:
+            if page:
                 return {'document_id': document_id, 'page_id': page_id}
             raw = {'document_id': document_id, 'block_id': block_id}
             if args.start is not None:
@@ -609,6 +626,14 @@ class CourseTools:
     async def call(self, name: str, arguments: dict) -> tuple[str, bool]:
         """One model call with handles: translate, execute, render compact text."""
         await self._load_view()
+        pages = (arguments or {}).get('pages') if name == 'read' else None
+        if (isinstance(pages, list) and 1 <= len(pages) <= READ_PAGES and all(isinstance(p, str) for p in pages)
+                and not set(arguments) - {'pages', 'document'}):
+            # Several pages: one read each, as the model would have sent them
+            # in one reply (each takes a slot of the budget).
+            document = {'document': arguments['document']} if 'document' in arguments else {}
+            done = [await self.call('read', {**document, 'page': page}) for page in dict.fromkeys(pages)]
+            return '\n\n'.join(text for text, _ in done), any(ok for _, ok in done)
         name, arguments = self.view.follow_cursor(name, arguments)
         try:
             raw = self.view.translate(name, arguments)

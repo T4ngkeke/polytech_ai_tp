@@ -29,8 +29,10 @@ ASK_PROMPT = (
     "means, a request to say it again more simply, shorter, longer or in another language, "
     "thanks or a greeting.\n"
     "- COURSE: everything else: a new notion or a new question, a request for the page or the "
-    "place in the course, a request to look for or check something in the course, an exercise, "
-    "an answer to the assistant's question back.")
+    "place in the course, a request to look for or check something in the course, a request to "
+    "verify whether a specific term, parameter, formula or statement actually appears in the "
+    "course files, a question about a specific function or bug in the course material, an "
+    "exercise, an answer to the assistant's question back.")
 # The whole answer as a rule (answers are mostly under 5000 characters): a
 # statement the student asks about may stand anywhere in it.
 ANSWER_HEAD, ANSWER_TAIL = 8000, 2000

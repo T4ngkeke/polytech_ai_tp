@@ -29,6 +29,8 @@ Environment:
   M4_TEMPERATURE   overrides the temperature of M4_SAMPLING (top_p and top_k stay)
   M4_BUDGET        standard | relaxed | relaxed_slow | product (see BUDGETS)
   M4_TOOL_CALLS    overrides the budget's tool call limit
+  M4_PRE_READ      pages read after one search with the question, before the model's first
+                   call (ResearchRunner pre_read_pages); default 0, none
   M4_TASKS         0: do not offer the task checklist tools (create_tasks, update_task); default 1,
                    as the student chat
   M4_WEB           1: offer the web search tools, as when the student turns web search on;
@@ -436,6 +438,7 @@ async def evaluate(db, *, output: Path, storage_root: Path, embedding_url: str,
                                              lead_min_score=min_score_for(tool_config['rerank_model']),
                                              no_lead_calls=no_lead_calls,
                                              offer_tasks=os.getenv('M4_TASKS', '1') == '1',
+                                             pre_read_pages=int(os.getenv('M4_PRE_READ', '0')),
                                              web_tools=(WebTools(os.environ['M4_SEARXNG_URL'])
                                                         if os.getenv('M4_WEB') == '1' else None),
                                              code_tools=container_code_tools(agent_code)

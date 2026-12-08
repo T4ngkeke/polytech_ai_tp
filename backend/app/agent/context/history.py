@@ -19,7 +19,7 @@ What drops out is summarized (agent/context/compaction.py) unless that is turned
 """
 
 # Default context when the model server does not say (services/model_servers.context_tokens).
-DEFAULT_CONTEXT = 65536
+DEFAULT_CONTEXT = 131072
 # A cut drops about this share of the limit at least, so the next cut comes
 # only after as much new conversation.
 STEP = 0.3

@@ -18,23 +18,78 @@
 
 export const SERVER_KINDS = { chat: 'Chat model', embed: 'Embeddings', rerank: 'Reranker', pdf: 'PDF reader' };
 
+export const REASONING_OPTIONS = ['', 'off', 'none', 'low', 'medium', 'high', 'xhigh'];
+
+export const MODEL_PARAM_LIMITS = {
+  max_output_tokens: { min: 512, max: 32768, integer: true, placeholder: '8192' },
+  temperature: { min: 0, max: 2, integer: false, placeholder: '0.7' },
+  top_p: { min: 0, max: 1, integer: false, placeholder: '0.8' },
+  top_k: { min: 0, max: 200, integer: true, placeholder: '20' },
+  presence_penalty: { min: -2, max: 2, integer: false, placeholder: '0' },
+};
+
+const optNum = (v) => (v === undefined || v === null || String(v).trim() === '' || Number.isNaN(Number(v)) ? null : Number(v));
+
+/** Normalised per-chat-server generation parameters. */
+export function readParams(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const effort = REASONING_OPTIONS.includes(String(src.reasoning_effort || '')) ? String(src.reasoning_effort || '') : '';
+  return {
+    reasoning_effort: effort,
+    max_output_tokens: optNum(src.max_output_tokens),
+    temperature: optNum(src.temperature),
+    top_p: optNum(src.top_p),
+    top_k: optNum(src.top_k),
+    presence_penalty: optNum(src.presence_penalty),
+  };
+}
+
+export function compactParams(raw) {
+  const p = readParams(raw);
+  const out = {};
+  if (p.reasoning_effort) out.reasoning_effort = p.reasoning_effort;
+  for (const k of ['max_output_tokens', 'temperature', 'top_p', 'top_k', 'presence_penalty']) {
+    if (p[k] !== null) out[k] = p[k];
+  }
+  return out;
+}
+
+export function paramsEqual(a, b) {
+  return JSON.stringify(readParams(a)) === JSON.stringify(readParams(b));
+}
+
+/** Short summary of non-default chat-server parameters for the collapsed server row. */
+export function paramsSummary(params) {
+  const p = readParams(params);
+  const parts = [];
+  if (p.reasoning_effort) parts.push(`reasoning: ${p.reasoning_effort}`);
+  if (p.max_output_tokens != null) parts.push(`max ${p.max_output_tokens}`);
+  if (p.temperature != null) parts.push(`T=${p.temperature}`);
+  if (p.top_p != null) parts.push(`top_p=${p.top_p}`);
+  if (p.top_k != null) parts.push(`top_k=${p.top_k}`);
+  if (p.presence_penalty != null) parts.push(`pp=${p.presence_penalty}`);
+  return parts.join(' · ');
+}
+
 // Number settings: stored field, label, help, unit, default and range, as the backend
 // has them (services/research_service.ResearchLimits and LIMIT_KEYS, worker/picture_captions).
 // The page uses the backend's research_limits when it sends them.
 export const NUMBERS = [
-  { key: 'history_context_percent', group: 'context', name: 'Chat history', unit: '%', def: 30, min: 0, max: 50,
+  { key: 'history_context_percent', group: 'context', name: 'Chat history', unit: '%', def: 50, min: 0, max: 70,
     help: 'Earlier messages of the conversation. Past the limit the oldest turns go, several at once.' },
-  { key: 'agent_max_tool_calls', group: 'research', name: 'Course tool calls', unit: '', def: 30, min: 1, max: 40,
+  { key: 'agent_max_tool_calls', group: 'research', name: 'Course tool calls', unit: '', def: 40, min: 1, max: 80,
     help: 'Searches, page reads and greps in one answer.' },
-  { key: 'agent_max_visual_calls', group: 'research', name: 'Image views', unit: '', def: 4, min: 0, max: 10,
+  { key: 'agent_max_visual_calls', group: 'research', name: 'Image views', unit: '', def: 6, min: 0, max: 16,
     help: 'Pictures the model looks at in one answer.' },
-  { key: 'agent_research_seconds', group: 'research', name: 'Research time', unit: 's', def: 300, min: 5, max: 1800,
+  { key: 'agent_max_code_calls', group: 'research', name: 'Python runs', unit: '', def: 12, min: 1, max: 30,
+    help: 'Python sandbox runs allowed in one answer when Python is on.' },
+  { key: 'agent_research_seconds', group: 'research', name: 'Research time', unit: 's', def: 420, min: 5, max: 1800,
     help: 'After this the tools are withdrawn and the model answers from what it read.' },
-  { key: 'agent_total_seconds', group: 'research', name: 'Total time, answer included', unit: 's', def: 420, min: 10, max: 1800,
+  { key: 'agent_total_seconds', group: 'research', name: 'Total time, answer included', unit: 's', def: 660, min: 10, max: 1800,
     help: 'Keep it at least one model call longer than the research time.' },
-  { key: 'agent_call_seconds', group: 'research', name: 'One model call', unit: 's', def: 120, min: 5, max: 600,
+  { key: 'agent_call_seconds', group: 'research', name: 'One model call', unit: 's', def: 240, min: 5, max: 900,
     help: 'A single call that takes longer is stopped.' },
-  { key: 'agent_max_input_tokens', group: 'research', name: 'Input tokens per call', unit: 'tokens', def: 36000, min: 4000, max: 200000,
+  { key: 'agent_max_input_tokens', group: 'research', name: 'Input tokens per call', unit: 'tokens', def: 160000, min: 4000, max: 600000,
     help: 'Room for course pages in one call, on top of the history.' },
   { key: 'picture_caption_priority', group: 'pdf', name: 'Caption priority', unit: '', def: null, min: -1000, max: 1000,
     help: 'Students (0) go first when this is higher. Needs priority scheduling on the model server; empty sends none.' },
@@ -56,7 +111,12 @@ const same = (a, b) => a.url === b.url && a.model === b.model && keyOf(a) === ke
 export function fromConfig(c) {
   const key = c.api_key || '';
   const own = (slotKey) => ({ ownKey: Boolean(slotKey) && slotKey !== key, key: slotKey && slotKey !== key ? slotKey : '' });
-  const main = { id: 'main', kind: 'chat', name: 'Main model', url: c.base_url || '', model: c.model || '', ...own(c.main_api_key) };
+  const withParams = (raw) => {
+    const compact = compactParams(raw);
+    return Object.keys(compact).length ? { params: readParams(raw) } : {};
+  };
+  const main = { id: 'main', kind: 'chat', name: 'Main model', url: c.base_url || '', model: c.model || '', ...own(c.main_api_key),
+    ...withParams(c.main_params) };
   // The key a slot sends: its own; with no URL of its own, the main model's (as model_routing).
   const slotKeyOf = (url, slotKey) => slotKey || (url ? '' : keyOf(main));
   const servers = [main];
@@ -64,7 +124,8 @@ export function fromConfig(c) {
   // The saved chat servers first, so a feature finds its server and the server keeps its name.
   for (const x of Array.isArray(c.chat_servers) ? c.chat_servers : []) {
     if (!x?.id || taken(x.id)) continue;
-    servers.push({ id: x.id, kind: 'chat', name: x.name || '', url: x.url || '', model: x.model || '', ...own(x.key) });
+    servers.push({ id: x.id, kind: 'chat', name: x.name || '', url: x.url || '', model: x.model || '', ...own(x.key),
+      ...withParams(x) });
   }
   // A chat slot that is not the main model nor a saved server becomes a server of its own.
   const chatServer = (id, name, url, model, slotKey) => {
@@ -110,8 +171,9 @@ export function toFields(st) {
   const visionModel = !st.on.vision ? '' : (st.use.vision === 'main' || !byId[st.use.vision] ? main.model : vision.model);
   const out = {
     base_url: main.url, model: main.model, api_key: st.key, main_api_key: keyOf(main),
+    main_params: compactParams(main.params),
     chat_servers: st.servers.filter((s) => s.kind === 'chat' && s.id !== 'main')
-      .map((s) => ({ id: s.id, name: s.name, url: s.url, model: s.model, key: keyOf(s) })),
+      .map((s) => ({ id: s.id, name: s.name, url: s.url, model: s.model, key: keyOf(s), ...compactParams(s.params) })),
     agent_base_url: agent.url, agent_model: agent.model, agent_api_key: agent.key,
     vlm_base_url: st.on.vision ? vision.url : '', vlm_model: visionModel, vlm_api_key: st.on.vision ? vision.key : '',
     embedding_url: byId.embed.url, embedding_model: byId.embed.model, embedding_api_key: keyOf(byId.embed),
@@ -132,7 +194,10 @@ export function payload(config, st) {
   for (const [k, v] of Object.entries(fields)) {
     const stored = config[k];
     let differs;
-    if (Array.isArray(v)) differs = JSON.stringify(stored ?? []) !== JSON.stringify(v);
+    if (Array.isArray(v)) {
+      const norm = (arr) => (Array.isArray(arr) ? arr.map((x) => ({ id: x.id, name: x.name || '', url: x.url || '', model: x.model || '', key: x.key || '', ...readParams(x) })) : []);
+      differs = JSON.stringify(norm(stored)) !== JSON.stringify(norm(v));
+    } else if (v && typeof v === 'object') differs = !paramsEqual(stored, v);
     else if (typeof v === 'number') differs = Number(stored) !== v;
     else differs = String(stored ?? '') !== v;
     if (differs) body[k] = v;
@@ -186,6 +251,7 @@ export function changes(a, b) {
     if (x.model !== y.model) out.push(`${y.name}: model name`);
     if (x.url !== y.url) out.push(`${y.name}: address`);
     if (x.ownKey !== y.ownKey || (y.ownKey && x.key !== y.key)) out.push(`${y.name}: own key`);
+    if (y.kind === 'chat' && !paramsEqual(x.params, y.params)) out.push(`${y.name}: model parameters`);
   }
   if (a.use.answers !== b.use.answers) out.push('Student answers: server');
   if (a.use.vision !== b.use.vision) out.push('Image views: server');

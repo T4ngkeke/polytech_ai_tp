@@ -438,6 +438,11 @@ class ResearchRuns:
             href = (f'/source/{c.document_id}?session_id={run.session_id}'
                     f'&revision_id={c.revision_id}&page={c.pdf_page_no}') if available else None
             block = blocks.get((c.revision_id, c.block_id)) if c.block_id is not None else None
+            snippet = None
+            if available and block is not None and block.content:
+                raw = (block.content[c.range_start:c.range_end]
+                       if c.range_start is not None and c.range_end is not None else block.content)
+                snippet = ' '.join(raw.split())[:160] or None
             payloads.append({'citation_id': str(c.id), 'label': c.label,
                 'document_id': str(c.document_id), 'revision_id': str(c.revision_id),
                 'page_id': str(c.page_id), 'pdf_page_no': c.pdf_page_no,
@@ -446,6 +451,7 @@ class ResearchRuns:
                 if c.range_start is not None else None,
                 'origin': c.origin, 'available': available, 'href': href,
                 'filename': doc.filename if doc else None,
+                'snippet': snippet,
                 'newer_revision': newer_revision,
                 'teacher_revised': teacher_revised,
                 'asset_id': str(c.asset_id) if asset else None,

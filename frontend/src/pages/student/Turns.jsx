@@ -12,7 +12,7 @@ import toast from 'react-hot-toast';
 import api from '../../lib/api';
 import Icon from '../../components/Icon';
 import { useT } from '../../lib/i18n';
-import { distinctImages, groupCitations, linkCitations, linkWeb } from '../../lib/citations';
+import { distinctImages, formatAnswerForCopy, formatCiteBadge, groupCitations, linkCitations, linkWeb } from '../../lib/citations';
 import { processSummary } from '../../lib/turns';
 import { outputParts, runPython } from '../../lib/python';
 import { FeedbackButtons, VisualEvidenceCard, sourceOf } from '../../components/ChatMessage';
@@ -27,7 +27,8 @@ function stepText(t, s) {
   switch (s.tool) {
     case 'search': return t('step.search', { q: s.query }) + (s.count != null ? ` · ${t('step.found', { n: s.count })}` : '');
     case 'grep': return t('step.grep', { q: s.query });
-    case 'read': case 'open': return s.file ? t('step.read', { file: s.file, page: s.page ?? '?' }) : t('step.readFailed');
+    case 'open': return s.file ? t('step.open', { file: s.file }) : t('step.readFailed');
+    case 'read': return s.file ?t('step.read', { file: s.file, page: s.page ?? '?' }) : t('step.readFailed');
     case 'view_image': return t('step.image', { file: s.file || '' });
     case 'search_web': return t('step.web', { q: s.query }) + (s.count != null ? ` · ${t('step.webFound', { n: s.count })}` : '');
     case 'fetch_url': { let host = s.url; try { host = new URL(s.url).hostname; } catch { /* keep */ } return t('step.fetch', { url: host }); }
@@ -321,10 +322,21 @@ export const Answer = memo(function Answer({ answer, live, isLast, sessionId, on
     const c = citations?.find((x) => x.label === labels[0]);
     if (c && c.available && sessionId) onOpenSource({ ...sourceOf(citations, c, sessionId, labels), messageId: answer.id });
   }, [citations, sessionId, onOpenSource, answer.id]);
+  const multiDoc = useMemo(
+    () => new Set((citations || []).map((c) => c.document_id).filter(Boolean)).size > 1,
+    [citations],
+  );
   const citeInfo = useCallback((ids) => {
     const c = citations?.find((x) => x.label === ids.split(',')[0]);
-    return c ? { filename: c.filename, page: c.pdf_page_no ?? c.page_no, text: (c.text || c.snippet || '').slice(0, 120) } : null;
-  }, [citations]);
+    if (!c) return null;
+    const page = c.pdf_page_no ?? c.page_no;
+    return {
+      filename: c.filename,
+      page,
+      badge: formatCiteBadge({ filename: c.filename, page }, multiDoc),
+      text: (c.text || c.snippet || '').slice(0, 160),
+    };
+  }, [citations, multiDoc]);
   const webSources = useMemo(() => new Map((answer.web_sources || []).map((w) => [w.id, w])), [answer.web_sources]);
   const content = useMemo(() => {
     let text = answer.content || '';
@@ -388,7 +400,7 @@ export const Answer = memo(function Answer({ answer, live, isLast, sessionId, on
       )}
       {hasText && !live && (
         <div className={`mt-2 flex items-center gap-0.5 ${isLast ? '' : 'opacity-0 group-hover/answer:opacity-100 focus-within:opacity-100'}`}>
-          <ActionButton icon="copy" label={t('copy')} onClick={() => copyText(t, answer.content)} />
+          <ActionButton icon="copy" label={t('copy')} onClick={() => copyText(t, formatAnswerForCopy(answer.content, citations))} />
           {isLast && onRegenerate && <ActionButton icon="refresh" label={t('regenerate')} onClick={onRegenerate} />}
           {rateable && <FeedbackButtons messageId={answer.id} initial={answer.feedback} />}
         </div>

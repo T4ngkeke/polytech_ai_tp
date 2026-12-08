@@ -66,7 +66,7 @@ class Offered:
         from backend.tests.test_runner import Script
         self.script, self.offered = Script(*steps), []
 
-    async def __call__(self, messages, max_output, timeout, *, tools=None, purpose=''):
+    async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose=''):
         self.offered.append({t['function']['name'] for t in tools or []})
         return await self.script(messages, max_output, timeout, tools=tools, purpose=purpose)
 

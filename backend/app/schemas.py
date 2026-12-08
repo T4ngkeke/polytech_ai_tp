@@ -146,7 +146,27 @@ class UpdateRoleRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class ChatServer(BaseModel):
+ReasoningEffort = Literal["", "off", "none", "low", "medium", "high", "xhigh"]
+
+
+class ModelParams(BaseModel):
+    """Per-chat-server generation settings configurable in Admin -> Model settings.
+    Empty/None fields fall back to the runner/model defaults."""
+
+    reasoning_effort: ReasoningEffort | None = None
+    max_output_tokens: int | None = Field(None, ge=512, le=32768)
+    temperature: float | None = Field(None, ge=0.0, le=2.0)
+    top_p: float | None = Field(None, ge=0.0, le=1.0)
+    top_k: int | None = Field(None, ge=0, le=200)
+    presence_penalty: float | None = Field(None, ge=-2.0, le=2.0)
+
+    @field_validator("reasoning_effort", mode="before")
+    @classmethod
+    def _blank_reasoning_is_none(cls, v):
+        return None if v == "" else v
+
+
+class ChatServer(ModelParams):
     """A chat model server of the admin page other than the main model: the
     ones that features use and the ones kept in reserve. Only the page reads
     this list; the slots (agent, vision) say what each feature calls."""
@@ -166,6 +186,8 @@ class LLMConfigRequest(BaseModel):
     model: str | None = Field(None, min_length=1)
     # The main model's own key; empty = the shared key.
     main_api_key: str | None = None
+    # The main model's generation parameters (MAIN_MODEL_PARAMS); None = unchanged.
+    main_params: ModelParams | None = None
     # The other chat servers of the page (CHAT_SERVERS); None = unchanged.
     chat_servers: list[ChatServer] | None = Field(None, max_length=20)
 
@@ -201,6 +223,7 @@ class LLMConfigRequest(BaseModel):
     # Research agent limits (whole numbers; empty = default, see ResearchLimits).
     agent_max_tool_calls: str | None = None
     agent_max_visual_calls: str | None = None
+    agent_max_code_calls: str | None = None
     agent_research_seconds: str | None = None
     agent_total_seconds: str | None = None
     agent_call_seconds: str | None = None
@@ -222,6 +245,7 @@ class LLMConfigResponse(BaseModel):
     api_key: str
     model: str
     main_api_key: str = ""
+    main_params: ModelParams = Field(default_factory=ModelParams)
     chat_servers: list[ChatServer] = Field(default_factory=list)
     # raw stored values — empty means "inherits the main LLM".
     embedding_url: str = ""
@@ -250,6 +274,7 @@ class LLMConfigResponse(BaseModel):
     # Research agent limits — empty means the default.
     agent_max_tool_calls: str = ""
     agent_max_visual_calls: str = ""
+    agent_max_code_calls: str = ""
     agent_research_seconds: str = ""
     agent_total_seconds: str = ""
     agent_call_seconds: str = ""

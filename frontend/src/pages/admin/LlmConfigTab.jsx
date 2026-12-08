@@ -18,7 +18,7 @@ import ServersSection from './llm/ServersSection';
 import UsesSection from './llm/UsesSection';
 import { AnswersSection, BillingSection, PdfSection } from './llm/SettingsSections';
 
-const FALLBACK_CONTEXT = 65536;  // as the chat when the server does not say
+const FALLBACK_CONTEXT = 131072;  // as the chat when the server does not say
 const signature = (st, s) => `${serverUrl(s)}|${s.kind === 'pdf' ? '' : s.model}|${serverKey(st, s)}`;
 
 export default function LLMConfigTab({ onDirtyChange }) {

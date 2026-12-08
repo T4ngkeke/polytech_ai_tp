@@ -178,6 +178,27 @@ test('chat servers keep their names, and one that no feature uses stays in reser
   assert.deepEqual(saved3.chat_servers.map((s) => s.id), ['new-1']);
 });
 
+test('per-server reasoning and sampling parameters round-trip on main and reserve servers', () => {
+  const st = fromConfig(RELEASE);
+  st.servers[0] = { ...st.servers[0], params: { reasoning_effort: 'off', max_output_tokens: 8192, temperature: 0.7 } };
+  st.servers.splice(1, 0, {
+    id: 'qwen4', kind: 'chat', name: 'Qwen4', url: 'http://qwen4:8000/v1', model: 'qwen4-35b',
+    ownKey: false, key: '',
+    params: { reasoning_effort: 'high', max_output_tokens: 16384, temperature: 1, top_p: 0.95, top_k: 20, presence_penalty: 0 },
+  });
+  const body = payload(RELEASE, st);
+  assert.deepEqual(body.main_params, { reasoning_effort: 'off', max_output_tokens: 8192, temperature: 0.7 });
+  assert.equal(body.chat_servers[0].reasoning_effort, 'high');
+  assert.equal(body.chat_servers[0].max_output_tokens, 16384);
+  const saved = { ...RELEASE, ...body };
+  const back = fromConfig(saved);
+  assert.equal(back.servers[0].params.reasoning_effort, 'off');
+  assert.equal(back.servers[1].params.reasoning_effort, 'high');
+  assert.equal(back.servers[1].params.max_output_tokens, 16384);
+  assert.deepEqual(changes(fromConfig(saved), back), []);
+  assert.deepEqual(payload(saved, back), {});
+});
+
 test('settings saved before the list existed still show their servers', () => {
   // A separate answer model in the slot, no chat_servers stored yet.
   const st = fromConfig({ ...RELEASE, agent_base_url: 'http://a:8000/v1', agent_model: 'a' });

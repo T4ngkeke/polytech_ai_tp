@@ -160,7 +160,7 @@ async def test_a_lab_without_course_files_keeps_web_search():
     offered = []
 
     class Recording(Script):
-        async def __call__(self, messages, max_output, timeout, *, tools=None, purpose=''):
+        async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose=''):
             offered.append({t['function']['name'] for t in tools or []})
             return await super().__call__(messages, max_output, timeout, tools=tools, purpose=purpose)
     model = Recording([('search_web', {'query': 'dernière version Python'})], 'Python 3.14 [W1].')

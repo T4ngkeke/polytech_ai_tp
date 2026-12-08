@@ -228,3 +228,12 @@ def _no_language_call(monkeypatch):
     expect it: it is off unless a test sets chat.language_model again."""
     import backend.app.routers.chat as chat_api
     monkeypatch.setattr(chat_api, 'language_model', lambda agent: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_pre_read(monkeypatch):
+    """A first question starts with one search and its best pages read
+    (research_service.PRE_READ_PAGES). Tests that script the model's calls in
+    order do not expect them: it is off; test_runner tests the runner's part."""
+    import backend.app.services.research_service as research_service
+    monkeypatch.setattr(research_service, 'PRE_READ_PAGES', 0)

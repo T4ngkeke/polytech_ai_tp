@@ -28,6 +28,12 @@ from backend.app.services import failure_log
 from backend.app.services.research_runs import STALE_RUN_SECONDS, ResearchRuns
 from backend.app.services.research_usage import ResearchUsage
 
+# Pages read before the model's first call on a first question (ResearchRunner
+# pre_read_pages). Benchmark v4 (2026-12-01, one round each): 3 pages gave 91/106
+# pages found and a median of 34 s, against 89/106 and 52 s without; a tool
+# limit of 20 found fewer pages (83/106 alone, 89/106 with 3 pages read).
+PRE_READ_PAGES = 3
+
 
 @dataclass(frozen=True)
 class ResearchLimits:
@@ -38,17 +44,16 @@ class ResearchLimits:
     (2026-10-15, v4 x 2): runs stopped at the limit fell from 10 of 38 to 2,
     facets found 81% -> 90%, median time 86 s -> 82 s; reads are one page each,
     so a question across several documents needs more than 20."""
-    tool_calls: int = 30
-    visual_calls: int = 4
-    research_seconds: int = 300
-    total_seconds: int = 420
-    call_seconds: int = 120
-    # 28,000 until 2026-11-27: no run on release came near it (largest call 19,896
-    # real tokens), and four runs of 39k history + 36k + 6k still fit the 340k KV cache.
-    input_tokens: int = 36000
+    tool_calls: int = 40
+    visual_calls: int = 6
+    code_calls: int = 12
+    research_seconds: int = 420
+    total_seconds: int = 660
+    call_seconds: int = 240
+    input_tokens: int = 160000
     # Share of the model's context the chat history may use (agent/context/history.py).
     # input_tokens is the room for reading on top of it.
-    history_context_percent: int = 30
+    history_context_percent: int = 50
 
     @classmethod
     def from_config(cls, configs: Mapping[str, str]) -> ResearchLimits:
@@ -63,32 +68,44 @@ class ResearchLimits:
 
 # SystemConfig key -> (ResearchLimits field, minimum, maximum).
 LIMIT_KEYS = {
-    'AGENT_MAX_TOOL_CALLS': ('tool_calls', 1, 40),
-    'AGENT_MAX_VISUAL_CALLS': ('visual_calls', 0, 10),
+    'AGENT_MAX_TOOL_CALLS': ('tool_calls', 1, 80),
+    'AGENT_MAX_VISUAL_CALLS': ('visual_calls', 0, 16),
+    'AGENT_MAX_CODE_CALLS': ('code_calls', 1, 30),
     'AGENT_RESEARCH_SECONDS': ('research_seconds', 5, 1800),
     'AGENT_TOTAL_SECONDS': ('total_seconds', 10, 1800),
-    'AGENT_CALL_SECONDS': ('call_seconds', 5, 600),
-    'AGENT_MAX_INPUT_TOKENS': ('input_tokens', 4000, 200000),
-    'HISTORY_CONTEXT_PERCENT': ('history_context_percent', 0, 50),
+    'AGENT_CALL_SECONDS': ('call_seconds', 5, 900),
+    'AGENT_MAX_INPUT_TOKENS': ('input_tokens', 4000, 600000),
+    'HISTORY_CONTEXT_PERCENT': ('history_context_percent', 0, 70),
 }
 DEFAULT_LIMITS = {f.name: f.default for f in fields(ResearchLimits)}
 
 
-# Deep research (the student's "deep" switch): more tool calls (up to the
-# admin maximum of 40) and twice the time, and a note asking for thoroughness.
-# The normal limits stay as they are: speed comes from the model server.
-DEEP_EXTRA_TOOL_CALLS = 10
-DEEP_NOTE = ('The student asked for deep research. Check every part of the question in the '
-             'course, read the pages around the ones you use and the examples they point to, '
-             'and prefer a complete answer over a fast one.')
+# Deep research (the student's "deep" switch): larger course/visual/code/time
+# budgets and a prompt that actively encourages thorough multi-tool verification.
+DEEP_EXTRA_TOOL_CALLS = 20
+DEEP_NOTE = (
+    'The student asked for deep research. Be thorough and use your tools generously instead of guessing:\n'
+    '- Course tools: search from several angles or keywords, check every part of the question in the '
+    'course, read the pages around the ones you use and any cross-referenced equations, definitions or '
+    'examples, and inspect relevant figures or diagrams with view_image.\n'
+    '- Python (when execute_code is available): actively use Python to compute and verify non-trivial '
+    'tables, recurrences, permutations, formulas or numerical steps instead of doing them by hand, and '
+    'run any code you write end-to-end on synthetic test cases (including edge cases) before answering.\n'
+    '- Web search (when available): verify external facts or APIs rather than relying on memory.\n'
+    'Prefer a complete, tool-verified, exact answer over a fast one.'
+)
 
 
 def deep_limits(limits: ResearchLimits) -> ResearchLimits:
     """The limits of a deep research run."""
     total = min(1800, limits.total_seconds * 2)
-    return replace(limits, tool_calls=min(40, limits.tool_calls + DEEP_EXTRA_TOOL_CALLS),
-                   visual_calls=min(10, limits.visual_calls * 2),
-                   research_seconds=min(total, limits.research_seconds * 2), total_seconds=total)
+    return replace(limits,
+                   tool_calls=min(80, limits.tool_calls + DEEP_EXTRA_TOOL_CALLS),
+                   visual_calls=min(16, limits.visual_calls * 2),
+                   code_calls=min(30, limits.code_calls * 2),
+                   call_seconds=min(900, max(limits.call_seconds, 300)),
+                   research_seconds=min(total, limits.research_seconds * 2),
+                   total_seconds=total)
 
 
 def limit_value(key: str, raw: str | None) -> int | None:
@@ -116,17 +133,20 @@ class _RunningTools(PerCallTools):
         return await super().execute(name, arguments)
 
 
-# Room kept under the model's context for the answer of a research call and
-# the estimate's error (characters / 3 is low for Chinese).
-CONTEXT_RESERVE = 6000
+# Room kept under the model's context for the answer (up to 32k output tokens)
+# and the estimate's error (characters / 3 is low for Chinese). Capped at 25% of
+# the context so small test windows stay positive.
+CONTEXT_RESERVE = 32768
 
 
 def research_input_tokens(input_tokens: int, history: list[dict] | None,
                           context_tokens: int | None) -> int:
     """The input ceiling of a research call: the admin's reading room on top of
     the history, never above the model's context minus CONTEXT_RESERVE."""
+    ctx = context_tokens or DEFAULT_CONTEXT
+    reserve = min(CONTEXT_RESERVE, ctx // 4)
     wanted = input_tokens + sum(estimate_tokens(m.get('content') or '') for m in history or [])
-    return min(wanted, (context_tokens or DEFAULT_CONTEXT) - CONTEXT_RESERVE)
+    return min(wanted, ctx - reserve)
 
 
 async def run_persisted_research(*, scope: ResearchScope, question: str,
@@ -258,7 +278,8 @@ async def run_persisted_research(*, scope: ResearchScope, question: str,
             max_input_tokens=research_input_tokens(limits.input_tokens, history, context_tokens),
             lead_min_score=min_score_for(rerank_model),
             on_phase=on_phase, on_draft=on_draft, on_tasks=on_tasks, web_tools=web_tools,
-            code_tools=code_tools, file_tools=file_tools, on_step=on_step)
+            code_tools=code_tools, file_tools=file_tools, on_step=on_step,
+            pre_read_pages=PRE_READ_PAGES)
         result = await runner.run(question, history=history, teaching_rules=teaching_rules,
                                   research_note=research_note, earlier_citations=earlier_citations,
                                   allow_ask=allow_ask, answer_language=answer_language,

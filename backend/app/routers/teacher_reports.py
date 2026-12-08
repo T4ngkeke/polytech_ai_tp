@@ -101,7 +101,9 @@ async def create_report(
     if latest is not None and latest.status == "running" and not teaching_reports.stale(latest):
         return teaching_reports.public(latest)          # one at a time
     config = await get_llm_config(db)
-    agent = Endpoint(config["agent_base_url"], config["agent_api_key"], config["agent_model"])
+    agent = config.get("agent_endpoint") or Endpoint(
+        config["agent_base_url"], config["agent_api_key"], config["agent_model"]
+    )
     if not agent.model or not agent.base_url:
         raise HTTPException(503, "agent_model_not_configured")
     report = AuditReport(lab_id=lab.id, student_id=body.student_id, created_by=teacher.id)

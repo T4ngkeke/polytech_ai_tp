@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { distinctImages, groupCitations, labelRange, linkCitations, linkWeb, pageHighlights } from './citations.js';
+import {
+  distinctImages, formatAnswerForCopy, formatCiteBadge, groupCitations, labelRange,
+  linkCitations, linkWeb, pageHighlights,
+} from './citations.js';
 
 const cite = (label, page, extra = {}) => ({
   citation_id: `c-${label}`, label, document_id: 'doc-a', revision_id: 'rev-1',
@@ -108,4 +111,28 @@ test('web sources [W#] become links; unknown ones and code stay', () => {
   const ids = new Set(['W1', 'W2']);
   assert.equal(linkWeb('Doc [W1, W2].', ids), 'Doc [W1](#web-W1) [W2](#web-W2).');
   assert.equal(linkWeb('Doc [W3] `[W1]`', ids), 'Doc [W3] `[W1]`');
+});
+
+test('citation badges show page number for one file and short name + page for several', () => {
+  assert.equal(formatCiteBadge({ filename: 'DATA942.pdf', page: 46 }, false), 'p.46');
+  assert.equal(formatCiteBadge({ filename: 'DATA942.pdf', page: 46 }, true), 'DATA942 p.46');
+  assert.equal(formatCiteBadge({ filename: 'USMB_DATA942_ApprentissageProfond.pdf', page: 16 }, true),
+    'USMB_DATA942_Appr… p.16');
+});
+
+test('copied answer expands [E#] into readable pages and appends a Sources footer', () => {
+  const single = [cite('E151', 46, { filename: 'DATA942.pdf' }), cite('E168', 46, { filename: 'DATA942.pdf' }),
+    cite('E12', 16, { filename: 'DATA942.pdf' })];
+  assert.equal(
+    formatAnswerForCopy('Voir Eq. 22 [E151][E168] et `[E12]` puis [E12].', single),
+    'Voir Eq. 22 (p.46) et `[E12]` puis (p.16).\n\nSources:\n- DATA942.pdf: p.16, p.46',
+  );
+  const multi = [
+    cite('E1', 5, { document_id: 'doc-a', filename: 'CM1.pdf' }),
+    cite('E2', 12, { document_id: 'doc-b', filename: 'TP2.pdf' }),
+  ];
+  assert.equal(
+    formatAnswerForCopy('Voir [E1] et [E2].', multi),
+    'Voir (CM1.pdf, p.5) et (TP2.pdf, p.12).\n\nSources:\n- CM1.pdf: p.5\n- TP2.pdf: p.12',
+  );
 });

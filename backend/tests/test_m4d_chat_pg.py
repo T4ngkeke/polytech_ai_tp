@@ -72,7 +72,7 @@ async def test_research_http_save_reload_followup_and_pdf(pg_session, tmp_path, 
         class FakeModel:
             def __init__(self, endpoint):
                 pass
-            async def __call__(self, messages, max_output, timeout, *, tools=None, purpose='',
+            async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose='',
                                on_text=None):
                 if purpose == 'follow_ups':    # suggestions after the answer (test_follow_ups.py)
                     return ModelReply('{"follow_ups": []}', [], 'fixture', 5, 2)
@@ -226,7 +226,7 @@ async def test_a_greeting_is_saved_and_charged(pg_session, tmp_path, monkeypatch
         class FakeModel:
             def __init__(self, endpoint):
                 endpoints.append(endpoint.model)
-            async def __call__(self, messages, max_output, timeout, *, tools=None, purpose='', on_text=None):
+            async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose='', on_text=None):
                 if purpose == 'follow_ups':    # suggestions after the answer (test_follow_ups.py)
                     return ModelReply('{"follow_ups": []}', [], 'fixture', 5, 2)
                 # A reply without research gets one check; DONE keeps it.
@@ -275,11 +275,12 @@ async def test_the_answer_language_is_named_first_and_billed(pg_session, tmp_pat
         class FakeModel:
             def __init__(self, endpoint, **_):
                 pass
-            async def __call__(self, messages, max_output, timeout, *, tools=None, purpose='', on_text=None):
+            async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose='', on_text=None):
                 if purpose == 'follow_ups':    # suggestions after the answer (test_follow_ups.py)
                     return ModelReply('{"follow_ups": []}', [], 'fixture', 5, 2)
                 seen.append((purpose, messages))
-                offered.append(tools)
+                # A tool the model may call; withdrawn tools stay listed with tool_choice none.
+                offered.append(None if tool_choice == 'none' else tools)
                 return ModelReply('DONE' if purpose == 'answer_check' else 'Hallo!', [], 'flash-next', 25, 8)
         offered = []
         class LanguageModel:
@@ -365,7 +366,7 @@ async def test_research_history_capped_and_quota_error(pg_session, tmp_path, mon
         class FakeModel:
             def __init__(self, endpoint):
                 pass
-            async def __call__(self, messages, max_output, timeout, *, tools=None, purpose='', on_text=None):
+            async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose='', on_text=None):
                 if purpose == 'follow_ups':    # suggestions after the answer (test_follow_ups.py)
                     return ModelReply('{"follow_ups": []}', [], 'fixture', 5, 2)
                 model_messages.append(messages)
@@ -379,11 +380,11 @@ async def test_research_history_capped_and_quota_error(pg_session, tmp_path, mon
             assert any(name == 'done' for name, _ in events(response.text))
             history = model_messages[0][1:-1]
             # History may take 5% of the context (the fake server does not say
-            # it: 65,536 tokens, so 3,276); it starts with a question and
+            # it: 131,072 tokens, so 6,553); it starts with a question and
             # alternates.
             text = json.dumps(history)
             assert 'Q9 ' in text and 'A9 ' in text and 'Q0 ' not in text
-            assert sum(estimate_tokens(m['content']) for m in history) <= 3276
+            assert sum(estimate_tokens(m['content']) for m in history) <= 131072 * 5 // 100
             assert [m['role'] for m in history] == ['user', 'assistant'] * (len(history) // 2)
             # The research room comes on top of the history.
             assert 'at most 12 course tool calls' in model_messages[0][0]['content']
@@ -443,7 +444,7 @@ async def test_silent_research_sends_keep_alive_comments(pg_session, tmp_path, m
         class SlowModel:
             def __init__(self, endpoint):
                 pass
-            async def __call__(self, messages, max_output, timeout, *, tools=None, purpose='', on_text=None):
+            async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose='', on_text=None):
                 if purpose == 'follow_ups':    # suggestions after the answer (test_follow_ups.py)
                     return ModelReply('{"follow_ups": []}', [], 'fixture', 5, 2)
                 await asyncio.sleep(1.2)
@@ -594,7 +595,7 @@ async def test_real_vision_http_observation_and_bill(pg_session, tmp_path, monke
         class FakeModel:
             def __init__(self, endpoint):
                 pass
-            async def __call__(self, messages, max_output, timeout, *, tools=None, purpose='', on_text=None):
+            async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose='', on_text=None):
                 if purpose == 'follow_ups':    # suggestions after the answer (test_follow_ups.py)
                     return ModelReply('{"follow_ups": []}', [], 'fixture', 5, 2)
                 if steps:
@@ -643,7 +644,7 @@ async def test_a_question_back_is_saved_shown_and_answered_in_the_next_turn(pg_s
         class FakeModel:
             def __init__(self, endpoint):
                 pass
-            async def __call__(self, messages, max_output, timeout, *, tools=None, purpose='', on_text=None):
+            async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose='', on_text=None):
                 if purpose == 'follow_ups':    # suggestions after the answer (test_follow_ups.py)
                     return ModelReply('{"follow_ups": []}', [], 'fixture', 5, 2)
                 if purpose == 'title':          # the new conversation's title
@@ -687,7 +688,7 @@ async def _mode_chat(db, tmp_path, monkeypatch, replies):
     class FakeModel:
         def __init__(self, endpoint):
             pass
-        async def __call__(self, messages, max_output, timeout, *, tools=None, purpose='', on_text=None):
+        async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose='', on_text=None):
             if purpose == 'follow_ups':    # suggestions after the answer (test_follow_ups.py)
                 return ModelReply('{"follow_ups": []}', [], 'fixture', 5, 2)
             calls.append({'purpose': purpose, 'tools': tools, 'messages': messages})
