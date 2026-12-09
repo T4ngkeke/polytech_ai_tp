@@ -15,6 +15,7 @@ import QuotaRequests from '../components/QuotaRequests';
 import RuleList from '../components/RuleList';
 import CitationReport from '../components/CitationReport';
 import Tour from '../components/Tour';
+import HelpCenterModal from '../components/guide/HelpCenterModal';
 import { teacherTour } from './teacher/tour';
 import { tourButtons } from './student/tour';
 import Icon from '../components/Icon';
@@ -49,6 +50,7 @@ export default function Teacher() {
   // The guided tour starts by itself until it has been finished or skipped once.
   const { tourSeen, markTourSeen } = useAuthStore();
   const [tourOpen, setTourOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   useEffect(() => { if (!tourSeen) setTourOpen(true); }, [tourSeen]);
 
   // ── Right panel data ──
@@ -327,7 +329,7 @@ export default function Teacher() {
           onClassAction={handleClassAction}
           onLabAction={handleLabAction}
           loading={loading}
-          onHelp={() => setTourOpen(true)}
+          onHelp={() => setHelpOpen(true)}
           archive={archive}
           onRestore={restore}
         />
@@ -432,6 +434,13 @@ export default function Teacher() {
       {showRenameLab && (
         <SimpleModal title={t('t.renameLab')} value={renameLabValue} setValue={setRenameLabValue}
           placeholder="" onConfirm={handleRenameLab} onClose={() => setShowRenameLab(false)} confirmLabel={t('t.rename')} />
+      )}
+      {helpOpen && (
+        <HelpCenterModal
+          role="teacher"
+          onClose={() => setHelpOpen(false)}
+          onStartTour={() => setTourOpen(true)}
+        />
       )}
       {tourOpen && (
         <Tour steps={teacherTour(t)} buttons={tourButtons(t)} onNav={setNavOpen}

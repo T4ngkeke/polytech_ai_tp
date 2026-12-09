@@ -22,6 +22,7 @@ import { downloadText } from '../../lib/exportFile';
 import useMediaQuery from '../../lib/useMediaQuery';
 import Icon from '../../components/Icon';
 import Tour from '../../components/Tour';
+import HelpCenterModal from '../../components/guide/HelpCenterModal';
 import { studentTour, tourButtons } from './tour';
 import Sidebar from './Sidebar';
 import Composer from './Composer';
@@ -100,6 +101,7 @@ export default function StudentChat() {
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [modal, setModal] = useState(null);       // null | 'join' | 'search' | {settings: tab}
   const [tourOpen, setTourOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [historyStart, setHistoryStart] = useState(null);
   const [seenReset, setSeenReset] = useState(0);
@@ -375,7 +377,7 @@ export default function StudentChat() {
       onNew={newChat} onRename={renameSession} onPin={pinSession} onExport={exportSession} onDelete={deleteSession}
       usage={usage} username={username} onSettings={() => setModal({ settings: 'general' })}
       onOpenUsage={() => setModal({ settings: 'usage' })}
-      onHelp={() => setTourOpen(true)} onLogout={() => { logout(); navigate('/login'); }}
+      onHelp={() => setHelpOpen(true)} onLogout={() => { logout(); navigate('/login'); }}
       onSearch={() => setModal('search')} onCollapse={isWide ? () => setSidebarHidden(true) : () => setNavOpen(false)} />
   );
 
@@ -478,6 +480,13 @@ export default function StudentChat() {
         onOpen={(hit) => { setModal(null); if (hit.lab_id && hit.lab_id !== activeLabId) selectLab(hit.lab_id).then(() => loadSession(hit.session_id)); else loadSession(hit.session_id); }} />}
       {modal?.settings && <SettingsModal tab={modal.settings} usage={usage} classes={classes} onClose={() => setModal(null)}
         onAskReset={askForReset} resetAsked={resetAsked} />}
+      {helpOpen && (
+        <HelpCenterModal
+          role="student"
+          onClose={() => setHelpOpen(false)}
+          onStartTour={() => setTourOpen(true)}
+        />
+      )}
       {tourOpen && <Tour steps={studentTour(t)} buttons={tourButtons(t)} onNav={(open) => { if (!isWide) setNavOpen(open); }}
         onClose={() => { setTourOpen(false); if (!tourSeen) markTourSeen(); }} />}
     </div>
