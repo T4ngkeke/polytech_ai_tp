@@ -20,6 +20,12 @@ LIGHT_PURPOSES = frozenset({
     'answer_language', 'retrieval_gate', 'answer_check', 'context_compaction',
     'title', 'follow_ups', 'memory_review', 'rule_check', 'picture_caption',
 })
+# Gate classifiers benefit strongly from brief deterministic reasoning (N=400:
+# 85.0%->99.0% on answer_language, 88.5%->99.5% on retrieval_gate at ~25-35
+# thinking tokens), so give them reasoning_effort='low' and room for thinking
+# tokens whenever the server has reasoning enabled.
+LOW_REASONING_PURPOSES = frozenset({'answer_language', 'retrieval_gate'})
+LOW_REASONING_MAX_OUTPUT = 768
 REASONING_EFFORTS = frozenset({'none', 'low', 'medium', 'high', 'xhigh'})
 _CODE_SPAN = re.compile(r'(```[\s\S]*?```|`[^`\n]*`)')
 _DISPLAY_BRACKET = re.compile(r'\\\[([\s\S]*?)\\\]')
@@ -103,7 +109,11 @@ class ResearchModel(shared_clients.EndpointClient):
         # (a draft: the caller still checks the whole reply).
         is_light = purpose in LIGHT_PURPOSES
         if self.reasoning_effort in REASONING_EFFORTS:
-            if is_light:
+            if purpose in LOW_REASONING_PURPOSES and self.reasoning_effort != 'none':
+                sampling = {'temperature': 0.0}
+                extra_body = {'reasoning_effort': 'low'}
+                effective_max_output = max(max_output, LOW_REASONING_MAX_OUTPUT)
+            elif is_light:
                 sampling = {'temperature': 0.0}
                 extra_body = {'reasoning_effort': 'none'}
                 effective_max_output = max_output

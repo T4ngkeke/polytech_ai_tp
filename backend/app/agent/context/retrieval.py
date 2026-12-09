@@ -21,18 +21,19 @@ from __future__ import annotations
 ASK_PROMPT = (
     "You decide whether a course assistant must look in the course files before answering the "
     "student's last message. Reply with one word: CONVERSATION or COURSE.\n"
-    "- CONVERSATION: the message is about the assistant's previous answer and the conversation "
-    "is enough to answer it: where a statement of the answer came from or how the assistant "
-    "knows it, a doubt or an objection about a statement of the answer (also when the message "
-    "says that the assistant only has the course: the assistant then says which statements came "
-    "from the course and which from general knowledge), what a word or a sentence of the answer "
-    "means, a request to say it again more simply, shorter, longer or in another language, "
+    "- CONVERSATION: the course files are NOT needed to answer the message: it is about the "
+    "assistant's previous answer (a doubt, objection, or how the assistant knows a statement "
+    "that was NOT claimed to be in the course, e.g. when the message says the assistant only "
+    "has the course), what a word or sentence of the answer means, a request to rephrase, "
+    "simplify, shorten, translate, compute/plot with Python or search the web using what is "
+    "already in the conversation (Python and web tools remain available in CONVERSATION), "
     "thanks or a greeting.\n"
-    "- COURSE: everything else: a new notion or a new question, a request for the page or the "
-    "place in the course, a request to look for or check something in the course, a request to "
-    "verify whether a specific term, parameter, formula or statement actually appears in the "
-    "course files, a question about a specific function or bug in the course material, an "
-    "exercise, an answer to the assistant's question back.")
+    "- COURSE: the course files ARE needed: a new course notion or question, a request for the "
+    "page or place in the course, a request to look up or verify whether a specific term, "
+    "option, parameter, formula or statement actually appears in the course/TP files (even if "
+    "it also asks how the assistant knows it), a question about a specific function or bug in "
+    "the course material, an exercise, or an answer accepting the assistant's offer to cover "
+    "another course topic.")
 # The whole answer as a rule (answers are mostly under 5000 characters): a
 # statement the student asks about may stand anywhere in it.
 ANSWER_HEAD, ANSWER_TAIL = 8000, 2000
