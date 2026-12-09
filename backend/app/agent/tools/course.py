@@ -53,6 +53,7 @@ class CourseTools:
         self.trace: list[dict] = []
         self.started = time.monotonic()
         self.visual_calls = 0
+        self._inflight_visual = 0
         self.view: ToolView | None = None
         self._read_pages: dict[tuple[str, str], dict] = {}
         self._read_blocks: dict[tuple[str, str], dict] = {}
@@ -104,7 +105,7 @@ class CourseTools:
         if len(self.trace) > self.max_tool_calls or tick - self.started > self.research_seconds:
             return {'ok': False, 'error': {'code': 'research_budget_exhausted'},
                     'hint': 'Finish with the verified evidence already returned; do not call another tool.'}
-        if name == 'view_image' and self.visual_calls >= self.max_visual_calls:
+        if name == 'view_image' and self.visual_calls + self._inflight_visual >= self.max_visual_calls:
             return {'ok': False, 'error': {'code': 'visual_budget_exhausted'}}
         return None
 
@@ -294,9 +295,7 @@ class CourseTools:
             cached = self._cached_read(name, raw)
             if cached is not None:
                 return self._call_cached_read(name, raw, arguments, cached)
-            result = await self.execute(name, raw)
-            row = self.trace[-1]
-            row['model_arguments'] = arguments
+            result, row = await self._execute_with_row(name, raw, model_arguments=arguments)
 
         row['view'] = text = self.view.render(name, raw, result)
         if name == 'read' and result.get('ok'):
@@ -328,14 +327,24 @@ class CourseTools:
 
     async def execute(self, name: str, arguments: dict):
         """One call with backend arguments (UUIDs), counted in the budget."""
+        result, _ = await self._execute_with_row(name, arguments)
+        return result
+
+    async def _execute_with_row(self, name: str, arguments: dict, *, model_arguments=None):
+        """Execute one tool call and return ``(result, trace_row)`` safely under concurrency."""
         tick = time.monotonic()
         row = {'event': 'tool', 'name': name, 'arguments': arguments, 'dispatched': False}
+        if model_arguments is not None:
+            row['model_arguments'] = model_arguments
         self.trace.append(row)
+        reserved_visual = False
         try:
             result = self._limit_error(name, tick)
             if result is None:
                 row['dispatched'] = True
                 if name == 'view_image':
+                    self._inflight_visual += 1
+                    reserved_visual = True
                     # A vision call may take the whole call time. It must end
                     # with the research time: the rest of the run is for the answer.
                     left = self.started + self.research_seconds - time.monotonic()
@@ -361,7 +370,7 @@ class CourseTools:
                         result = {**result, 'evidence_ids': list(dict.fromkeys(i for i in ids if i)),
                                   'item_evidence_ids': ids}
             row['ok'], row['result'] = result.get('ok', False), result
-            return result
+            return result, row
         except (ResearchQuotaExceeded, ResearchRunStopped):
             # The student's quota or the run ended: stop the run, not just this tool.
             row['ok'], row['error'] = False, 'run_stopped'
@@ -371,6 +380,8 @@ class CourseTools:
             failure_log.record('tool_' + name, type(exc).__name__)
             result = {'ok': False, 'error': {'code': 'tool_failed', 'type': type(exc).__name__}}
             row['result'] = result
-            return result
+            return result, row
         finally:
+            if reserved_visual:
+                self._inflight_visual -= 1
             row['elapsed_seconds'] = time.monotonic() - tick

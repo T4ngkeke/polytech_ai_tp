@@ -7,12 +7,12 @@ export function applyToMessage(message, action) {
   switch (action.type) {
     // The reply as the model writes it, before its sources are checked.
     case 'draft':
-      return { ...message, draft: (message.draft || '') + action.text };
+      return { ...message, draft: (message.draft || '') + action.text, draft_revised: false };
     case 'draft_reset':
-      return { ...message, draft: '' };
+      return { ...message, draft: '', draft_revised: Boolean(message.draft || message.draft_revised) };
     // The checked answer replaces the draft.
     case 'token':
-      return { ...message, content: message.content + action.text, draft: '' };
+      return { ...message, content: message.content + action.text, draft: '', draft_revised: false };
     case 'citations':
       return { ...message, citations: action.citations };
     // A question back to the student, with options to pick.

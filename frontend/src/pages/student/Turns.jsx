@@ -48,6 +48,16 @@ const PHASE_KEYS = { thinking: 'phase.thinking', finding: 'phase.finding', readi
 function ProcessLine({ answer, live }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const startedAt = answer.started_at;
+  useEffect(() => {
+    if (!live) { setElapsed(0); return undefined; }
+    const origin = startedAt || Date.now();
+    const tick = () => setElapsed(Math.max(0, Math.floor((Date.now() - origin) / 1000)));
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [live, startedAt]);
   const steps = answer.steps || [];
   const phase = (answer.phases || []).at(-1);
   const { runs, stored } = answerRuns(answer);
@@ -62,7 +72,10 @@ function ProcessLine({ answer, live }) {
         ))}
         <div className="flex items-center gap-2">
           <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-cream-faint border-t-cream-secondary" />
-          <span>{t(PHASE_KEYS[phase] || 'phase.thinking')}</span>
+          <span>
+            {t(PHASE_KEYS[phase] || 'phase.thinking')}
+            {elapsed >= 2 && <span className="ml-1.5 text-[12.5px] tabular-nums text-cream-muted">· {t('sum.seconds', { n: elapsed })}</span>}
+          </span>
         </div>
         <RunsToggle runs={runs} stored={stored} />
       </div>
@@ -398,6 +411,9 @@ export const Answer = memo(function Answer({ answer, live, isLast, sessionId, on
           </div>
           <p className="mt-2 text-[12.5px] text-cream-muted">{t('draft.note')}</p>
         </div>
+      )}
+      {live && !hasText && !answer.draft && answer.draft_revised && (
+        <p className="text-[13px] italic text-cream-muted">{t('draft.revising')}</p>
       )}
       {hasText ? (
         <Suspense fallback={<p className="whitespace-pre-wrap text-[16px] leading-[1.75]">{answer.content}</p>}>

@@ -10,9 +10,11 @@ test('a draft grows, is withdrawn, and the checked answer replaces it', () => {
   assert.equal(m.draft, 'Je regarde');
   m = applyToMessage(m, { type: 'draft_reset' });
   assert.equal(m.draft, '');
+  assert.equal(m.draft_revised, true);
   m = applyToMessage(m, { type: 'draft', text: 'Vin3 [E1]' });
+  assert.equal(m.draft_revised, false);
   m = applyToMessage(m, { type: 'token', text: 'Vin3 [E1].' });
-  assert.deepEqual([m.content, m.draft], ['Vin3 [E1].', '']);
+  assert.deepEqual([m.content, m.draft, m.draft_revised], ['Vin3 [E1].', '', false]);
 });
 
 test('citations and a question back are kept; other actions change nothing', () => {

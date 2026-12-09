@@ -696,3 +696,37 @@ async def test_answer_written_alongside_show_page_is_kept_as_final_answer():
     assert result.shown_pages and result.shown_pages[0]['page_no'] == 10
     assert result.model_calls == 2
     assert None not in drafts  # draft was never wiped by a stub follow-up turn
+
+
+async def test_multiple_view_image_calls_in_one_turn_run_concurrently_within_visual_budget():
+    import asyncio
+    in_flight = 0
+    peak_in_flight = 0
+
+    class SlowVisionFixture(ViewFixture):
+        async def execute(self, name, arguments):
+            nonlocal in_flight, peak_in_flight
+            if name == 'view_image':
+                in_flight += 1
+                peak_in_flight = max(peak_in_flight, in_flight)
+                await asyncio.sleep(0.05)
+                out = await super().execute(name, arguments)
+                in_flight -= 1
+                return out
+            return await super().execute(name, arguments)
+
+    model = Script(
+        [('read', {'page': 'd1.p10'})],
+        [('view_image', {'image': 'a1', 'question': 'Q1'}),
+         ('view_image', {'image': 'a1', 'question': 'Q2'}),
+         ('view_image', {'image': 'a1', 'question': 'Q3'})],
+        'Observation [E2].',
+    )
+    course = CourseTools(SlowVisionFixture(), max_tool_calls=8, max_visual_calls=2)
+    result = await ResearchRunner(course, model).run('Décris les figures ?')
+    assert result.stop_reason == 'finished'
+    assert peak_in_flight == 2  # Q1 and Q2 ran concurrently; Q3 hit visual_budget_exhausted
+    assert course.visual_calls == 2
+    visual_rows = [r for r in course.trace if r['name'] == 'view_image']
+    assert [r['ok'] for r in visual_rows] == [True, True, False]
+    assert visual_rows[2]['result']['error']['code'] == 'visual_budget_exhausted'

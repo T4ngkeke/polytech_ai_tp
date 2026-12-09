@@ -92,9 +92,12 @@ For a question with several parts, find each part. For a broad question about a
 whole topic, read the two to four most relevant pages, give an overview and
 offer to go deeper; do not read a chapter page by page. For a question about
 what a whole file or course covers, its page list (open: a title and a summary
-for each page) is enough; read a page only to check a point. Look at the examples,
+for each page) is enough; read a page only to check a point (open returns no
+[E#] IDs — never cite [E#] for a page you only saw in open; read it first). Look at the examples,
 the neighbouring pages (each page read names its previous and next page) and
-the figures the answer needs; for a figure, ask view_image a narrow question and
+the figures the answer needs; only call view_image when a figure or diagram is
+needed or a read flags incomplete text — never call view_image on a complete
+text-only page. When you do call view_image, ask one narrow question and
 keep what you see in it apart from the course text. When a page you already read
 contains a key diagram, schema or formula table that helps the student see it,
 call show_page on it (at most 2 pages) so the slide appears below your answer.
@@ -673,6 +676,7 @@ class ResearchRunner:
             if state.tools_open and unknown and not read_turn_sent:
                 # Model cited IDs no tool returned yet: let it read while tools are still open.
                 read_turn_sent = True
+                self.on_phase('checking_sources')
                 state.messages.append({'role': 'assistant', 'content': reply.content})
                 state.messages.append({'role': 'user', 'content': READ_TURN.format(
                     ids=', '.join(sorted(unknown, key=lambda x: int(x[1:])))) + state.language})
@@ -708,23 +712,34 @@ class ResearchRunner:
             for c in reply.tool_calls
         ]})
         first_row = len(tools.trace)
-        for c in reply.tool_calls:
+
+        async def _run_one(c) -> str:
             if c in asks:
-                text = ASK_ALONE if len(reply.tool_calls) > 1 else f'error: invalid_arguments ({ask_error})'
-            elif self.web_tools and c['name'] in WEB_TOOL_NAMES:
+                return ASK_ALONE if len(reply.tool_calls) > 1 else f'error: invalid_arguments ({ask_error})'
+            if self.web_tools and c['name'] in WEB_TOOL_NAMES:
                 self.on_phase('searching_web')
-                text = await self.web_tools.call(c['name'], c['arguments'])
-            elif self.file_tools and c['name'] in FILE_TOOL_NAMES:
-                text = await self.file_tools.call(c['name'], c['arguments'])
-            elif self.code_tools and c['name'] in CODE_TOOL_NAMES:
+                return await self.web_tools.call(c['name'], c['arguments'])
+            if self.file_tools and c['name'] in FILE_TOOL_NAMES:
+                return await self.file_tools.call(c['name'], c['arguments'])
+            if self.code_tools and c['name'] in CODE_TOOL_NAMES:
                 # Browser wait time does not count against the research deadline.
                 self.on_phase('running_code')
                 tick, real_tick = self.clock(), time.monotonic()
-                text = await self.code_tools.call(c['name'], c['arguments'])
+                out = await self.code_tools.call(c['name'], c['arguments'])
                 state.start += self.clock() - tick
                 tools.started += time.monotonic() - real_tick
-            else:
-                text = await self._tool(c['name'], c['arguments'])
+                return out
+            return await self._tool(c['name'], c['arguments'])
+
+        # Run multiple view_image calls in the same turn concurrently (each VLM call
+        # takes several seconds and is read-only) while preserving tool_call_id order.
+        if (len(reply.tool_calls) > 1
+                and all(c['name'] == 'view_image' for c in reply.tool_calls)):
+            results = await asyncio.gather(*(_run_one(c) for c in reply.tool_calls))
+        else:
+            results = [await _run_one(c) for c in reply.tool_calls]
+
+        for c, text in zip(reply.tool_calls, results):
             state.messages.append({'role': 'tool', 'tool_call_id': c['id'], 'content': text})
             step = step_of(c['name'], c['arguments'], text)
             if step:
@@ -762,6 +777,7 @@ class ResearchRunner:
         if not (answer and (cited - permitted.keys() or malformed)):
             return answer, stop
 
+        self.on_phase('checking_sources')
         state.messages.append({'role': 'assistant', 'content': answer})
         state.messages.append({'role': 'user', 'content': (
             ('Your answer writes references that are not evidence IDs: '

@@ -57,7 +57,7 @@ def _clip(text: str, limit: int) -> str:
 
 
 class ResearchVision(shared_clients.EndpointClient):
-    def __init__(self, endpoint: Endpoint, *, timeout: float = 45.0, max_tokens: int = 1200,
+    def __init__(self, endpoint: Endpoint, *, timeout: float = 45.0, max_tokens: int = 600,
                  sampling: dict | None = None):
         if not endpoint.base_url or not endpoint.model:
             raise ValueError('vision_model_not_configured')
@@ -107,6 +107,7 @@ class ResearchVision(shared_clients.EndpointClient):
                 'role': 'user', 'content': [
                     {'type': 'text', 'text': (
                         'Answer the narrow question about this course image. '
+                        'Be concise (2-4 short sentences unless transcribing an equation or table). '
                         'Describe only what is visibly supported; report unreadable labels, '
                         'ambiguous arrows and uncertainty. No course-wide inferences. '
                         'Return JSON with observation and uncertainties. Question: ' + question)},

@@ -139,6 +139,7 @@ const S = {
   'sum.code': { zh: '运行了 {n} 次 Python', fr: 'Python × {n}', en: 'Python × {n}' },
   'sum.seconds': { zh: '{n} 秒', fr: '{n} s', en: '{n} s' },
   'draft.note': { zh: '引用核对完成后显示最终回答', fr: 'La réponse finale s’affiche une fois les citations vérifiées.', en: 'The final answer shows once its citations are checked.' },
+  'draft.revising': { zh: '正在核对课程原文并重新整理回答…', fr: 'Vérification dans le cours avant d’écrire la réponse finale…', en: 'Verifying against course pages before writing the final answer…' },
   'answer.stoppedElsewhere': { zh: '已在另一个窗口停止。', fr: 'Arrêtée depuis une autre fenêtre.', en: 'Stopped from another window.' },
   'chat.busy': { zh: '这段对话正在另一个窗口回答。等它结束后再发送，你输入的文字还在。', fr: 'Une autre fenêtre reçoit déjà une réponse dans cette conversation. Envoyez quand elle est finie : votre texte est conservé.', en: 'Another window is already getting an answer in this conversation. Send when it is done; your text is kept.' },
   'chat.changedElsewhere': { zh: '这段对话在另一个窗口里有了变化，已重新载入。', fr: 'Cette conversation a changé dans une autre fenêtre : elle a été rechargée.', en: 'This conversation changed in another window; it was loaded again.' },

@@ -115,7 +115,7 @@ DESCRIPTIONS = {
     'read': 'Read verified course text of one page (page="d1.p20"), of up to 5 pages at once (pages=["d1.p20", "d1.p21"]; each counts as one call) or of one block (block="d1.p20.b3"), or continue with a cursor (cursor="c1"); give exactly one of them. start/end apply only to block reads. Do not re-read a page or a block on a page already read in full (use view_image on its image handle to inspect a figure). Each returned line starts with its evidence ID, cite it as [E1]. A read can be incomplete; follow the cursor it names.',
     'grep': 'Find a literal pattern in one course document, or in all of them without a document; returns blocks to read. Matches are leads; read them before citing.',
     'show_page': 'Display a course slide image below your answer so the student sees a key diagram, schema, or formula table directly (at most 2 per answer, instant, zero vision cost). Use only on a page you already read that contains a helpful figure, diagram, or summary table — never for plain text pages.',
-    'view_image': 'Ask a vision model a narrow question about an image handle (a figure or a page image). The answer is visual evidence with uncertainties, not native PDF text.',
+    'view_image': 'Ask a vision model a narrow question about an image handle when a figure or diagram is needed or read text is incomplete (never on complete text-only pages). The answer is visual evidence with uncertainties, not native PDF text.',
 }
 
 
