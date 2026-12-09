@@ -35,6 +35,11 @@ from backend.app.agent.tools.access import Kind
 from backend.app.services import failure_log
 
 
+# ===================================================================
+# Model-facing tool argument schemas (short handles, not UUIDs)
+# ===================================================================
+
+
 class ViewArgs(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
@@ -174,6 +179,11 @@ def error_text(result: dict) -> str:
     if result.get('hint'):
         text += '\n' + result['hint']
     return text
+
+
+# ===================================================================
+# ToolView: run-local handle mapping & compact text rendering
+# ===================================================================
 
 
 class ToolView:
@@ -562,6 +572,11 @@ class ToolView:
         return lines
 
 
+# ===================================================================
+# CourseTools: budget enforcement, read cache, and evidence tracking
+# ===================================================================
+
+
 class CourseTools:
     """The course tools of one research run, with handles, budget and evidence."""
 
@@ -725,6 +740,12 @@ class CourseTools:
             return f'already read {info["handle"]} in full above{cite}; do not re-read.{img}'
         return None
 
+    @staticmethod
+    def _fail_row(row: dict, err: dict) -> tuple[str, bool]:
+        row['ok'], row['result'] = False, err
+        row['view'] = text = error_text(err)
+        return text, False
+
     def _show_page(self, raw_args: dict, arguments: dict) -> tuple[str, bool]:
         """Record a read course slide to display below the answer (zero VLM cost)."""
         row = {'event': 'tool', 'name': 'show_page', 'arguments': raw_args,
@@ -732,23 +753,20 @@ class CourseTools:
         self.trace.append(row)
         limit = self._limit_error('show_page', time.monotonic())
         if limit is not None:
-            row['ok'], row['result'] = False, limit
-            row['view'] = text = error_text(limit)
-            return text, False
+            return self._fail_row(row, limit)
+
         doc_id, page_id, page_no = raw_args['document_id'], raw_args['page_id'], raw_args['page_no']
         handle = self.view.page(page_id, doc_id)
         if (doc_id, page_id) not in self._seen_read_pages:
-            err = {'ok': False, 'error': {'code': 'invalid_arguments',
-                                          'message': f'read {handle} before showing it to the student'}}
-            row['ok'], row['result'] = False, err
-            row['view'] = text = error_text(err)
-            return text, False
+            return self._fail_row(row, {
+                'ok': False,
+                'error': {'code': 'invalid_arguments',
+                          'message': f'read {handle} before showing it to the student'},
+            })
         rev_id = self.scope.snapshot_revisions.get(UUID(doc_id))
         if rev_id is None:
-            err = {'ok': False, 'error': {'code': 'not_found'}}
-            row['ok'], row['result'] = False, err
-            row['view'] = text = error_text(err)
-            return text, False
+            return self._fail_row(row, {'ok': False, 'error': {'code': 'not_found'}})
+
         caption = raw_args.get('caption')
         for existing in self.shown_pages:
             if existing['document_id'] == doc_id and existing['page_no'] == page_no:
@@ -758,11 +776,12 @@ class CourseTools:
                 row['view'] = text = f'already showing {handle} below the answer.'
                 return text, True
         if len(self.shown_pages) >= MAX_SHOWN_PAGES:
-            err = {'ok': False, 'error': {'code': 'show_page_limit',
-                                          'message': f'at most {MAX_SHOWN_PAGES} course pages per answer'}}
-            row['ok'], row['result'] = False, err
-            row['view'] = text = error_text(err)
-            return text, False
+            return self._fail_row(row, {
+                'ok': False,
+                'error': {'code': 'show_page_limit',
+                          'message': f'at most {MAX_SHOWN_PAGES} course pages per answer'},
+            })
+
         filename = self.view.filenames.get(doc_id, 'unknown document')
         entry = {'document_id': doc_id, 'revision_id': str(rev_id), 'filename': filename,
                  'page_no': page_no, 'caption': caption}
@@ -771,23 +790,37 @@ class CourseTools:
         row['view'] = text = f'shown {handle} · {filename} · page {page_no} (will appear below your answer)'
         return text, True
 
+    def _call_cached_read(self, name: str, raw: dict, arguments: dict, cached: str) -> tuple[str, bool]:
+        """Record a budget slot for an already-read page/block and return the short pointer."""
+        row = {'event': 'tool', 'name': name, 'arguments': raw,
+               'model_arguments': arguments, 'dispatched': False,
+               'cached': True, 'elapsed_seconds': 0.0}
+        self.trace.append(row)
+        limit = self._limit_error(name, time.monotonic())
+        if limit is not None:
+            row['ok'], row['result'] = False, limit
+            row['view'] = text = self.view.render(name, raw, limit)
+            return text, False
+        row['ok'], row['result'] = True, {'ok': True, 'cached': True}
+        row['view'] = cached
+        return cached, True
+
     async def call(self, name: str, arguments: dict) -> tuple[str, bool]:
         """One model call with handles: translate, execute, render compact text."""
         await self._load_view()
         pages = (arguments or {}).get('pages') if name == 'read' else None
         if (isinstance(pages, list) and 1 <= len(pages) <= READ_PAGES and all(isinstance(p, str) for p in pages)
                 and not set(arguments) - {'pages', 'document'}):
-            # Several pages: one read each, as the model would have sent them
-            # in one reply (each takes a slot of the budget).
+            # Batch read: fan out into one read per unique page (each uses a budget slot).
             document = {'document': arguments['document']} if 'document' in arguments else {}
             done = [await self.call('read', {**document, 'page': page}) for page in dict.fromkeys(pages)]
             return '\n\n'.join(text for text, _ in done), any(ok for _, ok in done)
+
         name, arguments = self.view.follow_cursor(name, arguments)
         try:
             raw = self.view.translate(name, arguments)
         except HandleError as exc:
-            # A refused call still takes a tool slot, as a dispatched call does;
-            # past the budget it says so (the slot just taken counts).
+            # A refused call still takes a tool slot; past the budget report exhaustion.
             row = self.refuse(name, arguments, None)
             row['result'] = result = self._limit_error(name, time.monotonic()) or {
                 'ok': False, 'error': {'code': 'invalid_arguments', 'message': str(exc)}}
@@ -797,21 +830,11 @@ class CourseTools:
                 return self._show_page(raw, arguments)
             cached = self._cached_read(name, raw)
             if cached is not None:
-                row = {'event': 'tool', 'name': name, 'arguments': raw,
-                       'model_arguments': arguments, 'dispatched': False,
-                       'cached': True, 'elapsed_seconds': 0.0}
-                self.trace.append(row)
-                limit = self._limit_error(name, time.monotonic())
-                if limit is not None:
-                    row['ok'], row['result'] = False, limit
-                    row['view'] = text = self.view.render(name, raw, limit)
-                    return text, False
-                row['ok'], row['result'] = True, {'ok': True, 'cached': True}
-                row['view'] = cached
-                return cached, True
+                return self._call_cached_read(name, raw, arguments, cached)
             result = await self.execute(name, raw)
             row = self.trace[-1]
             row['model_arguments'] = arguments
+
         row['view'] = text = self.view.render(name, raw, result)
         if name == 'read' and result.get('ok'):
             self._remember_read(raw, result)

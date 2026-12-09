@@ -5,5 +5,4 @@
   access.py   access checks and reading of the published course PDFs
   web.py      web search (search_web, fetch_url)
   code.py     Python in the student's browser (execute_code)
-  tasks.py    the task checklist (create_tasks, update_task)
 """

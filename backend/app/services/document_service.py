@@ -64,25 +64,66 @@ async def list_class_documents(db: AsyncSession, class_id: uuid.UUID) -> list[di
     return await _summaries(db, (Document.class_id == class_id) & Document.lab_id.is_(None))
 
 
+async def _latest_revisions(
+    db: AsyncSession, document_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, DocumentRevision]:
+    """Fetch the newest DocumentRevision for each document ID in a single query."""
+    if not document_ids:
+        return {}
+    ranked = select(
+        DocumentRevision,
+        func.row_number().over(
+            partition_by=DocumentRevision.document_id,
+            order_by=(DocumentRevision.created_at.desc(), DocumentRevision.id.desc()),
+        ).label("n"),
+    ).where(DocumentRevision.document_id.in_(document_ids)).subquery()
+    newest = aliased(DocumentRevision, ranked)
+    revs = (await db.execute(select(newest).where(ranked.c.n == 1))).scalars()
+    return {rev.document_id: rev for rev in revs}
+
+
+async def _chunk_counts(
+    db: AsyncSession, docs: list[Document]
+) -> dict[tuple[uuid.UUID, uuid.UUID], int]:
+    """Count indexed chunks for each document's active revision in a single query."""
+    active_rev_ids = [doc.current_revision_id for doc in docs if doc.current_revision_id]
+    if not active_rev_ids:
+        return {}
+    rows = (await db.execute(
+        select(DocChunk.document_id, DocChunk.revision_id, func.count())
+        .where(DocChunk.revision_id.in_(active_rev_ids))
+        .group_by(DocChunk.document_id, DocChunk.revision_id)
+    )).all()
+    return {(doc_id, rev_id): count for doc_id, rev_id, count in rows}
+
+
 async def _summaries(db: AsyncSession, where) -> list[dict]:
     docs = (await db.execute(
         select(Document).where(where, Document.lifecycle != "deleted")
         .order_by(Document.lab_id.is_not(None), Document.id)
     )).scalars().all()
+    if not docs:
+        return []
+
+    chunk_counts = await _chunk_counts(db, docs)
+    latest_by_doc = await _latest_revisions(db, [doc.id for doc in docs])
 
     summaries: list[dict] = []
     for doc in docs:
-        chunk_count = (await db.scalar(select(func.count()).select_from(DocChunk).where(
-            DocChunk.document_id == doc.id, DocChunk.revision_id == doc.current_revision_id
-        ))) if doc.current_revision_id else 0
+        chunk_count = (
+            chunk_counts.get((doc.id, doc.current_revision_id), 0)
+            if doc.current_revision_id else 0
+        )
         latest = None
-        rev = await db.scalar(select(DocumentRevision).where(DocumentRevision.document_id == doc.id)
-                              .order_by(DocumentRevision.created_at.desc(), DocumentRevision.id.desc()).limit(1))
+        rev = latest_by_doc.get(doc.id)
         if rev is not None:
-            latest = {"id": str(rev.id), "processing_state": rev.processing_state,
-                      "publication_state": rev.publication_state,
-                      "parse_quality": (rev.report or {}).get("parse_quality"),
-                      "error_code": (rev.report or {}).get("error_code")}
+            latest = {
+                "id": str(rev.id),
+                "processing_state": rev.processing_state,
+                "publication_state": rev.publication_state,
+                "parse_quality": (rev.report or {}).get("parse_quality"),
+                "error_code": (rev.report or {}).get("error_code"),
+            }
             if rev.processing_state in ("queued", "processing"):
                 latest.update(await _reading_state(db, rev))
         summaries.append({
@@ -109,15 +150,7 @@ async def list_all_documents(db: AsyncSession) -> list[dict]:
         .where(Document.lifecycle != "deleted", Class.is_deleted.is_(False),
                or_(Document.lab_id.is_(None), Lab.is_deleted.is_(False)))
     )).all()
-    ranked = select(
-        DocumentRevision,
-        func.row_number().over(partition_by=DocumentRevision.document_id,
-                               order_by=(DocumentRevision.created_at.desc(),
-                                         DocumentRevision.id.desc())).label("n"),
-    ).where(DocumentRevision.document_id.in_([doc.id for doc, *_ in rows])).subquery()
-    newest = aliased(DocumentRevision, ranked)
-    latest = {rev.document_id: rev for rev in (await db.execute(
-        select(newest).where(ranked.c.n == 1))).scalars()} if rows else {}
+    latest = await _latest_revisions(db, [doc.id for doc, *_ in rows])
 
     out = []
     for doc, class_name, lab_name, uploader in rows:

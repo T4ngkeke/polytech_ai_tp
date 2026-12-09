@@ -22,6 +22,7 @@ import json
 import logging
 import re
 import time
+from dataclasses import dataclass, field
 from typing import Callable
 
 from openai import APITimeoutError
@@ -32,7 +33,6 @@ from backend.app.agent.context.history import estimate_tokens
 from backend.app.agent.context.language import language_sentence, with_language
 from backend.app.agent.tools.code import CODE_TOOL_NAMES, CODE_TOOLS, NO_CODE_NOTE, CodeTools
 from backend.app.agent.visuals import VISUAL_NOTE
-from backend.app.agent.tools.tasks import TASK_TOOL_NAMES, TASK_TOOLS, TaskList
 from backend.app.agent.tools.web import WEB_NOTE, WEB_TOOL_NAMES, WEB_TOOLS, WebTools
 from backend.app.agent.tools.files import FILE_NOTE, FILE_TOOL_NAMES, FILE_TOOLS, FileTools
 from backend.app.agent.result import (
@@ -118,8 +118,59 @@ COURSE_TOOLS = [{'type': 'function', 'function': {'name': name, 'description': D
 COURSE_TOOL_NAMES = set(VIEW_SCHEMAS)
 
 
+# ===================================================================
+# Handle stripping & citation normalization (no model call)
+# ===================================================================
+
+# Parenthesized handles "(d1/d7)", "(d6.p19)" and leading "d1 – file.pdf".
+_HANDLE_GROUP = re.compile(r'\s*\(\s*d\d+(?:\.[pox]\d+)?(?:\s*[/,;]\s*d\d+(?:\.[pox]\d+)?)*\s*\)')
+# Also matches bare handles ("d2", "d6.p23"), used when sanitizing ask_student fields.
+_HANDLES = re.compile(_HANDLE_GROUP.pattern + r'|\bd\d+(?:\.[pox]\d+)?(?:\s*/\s*d\d+(?:\.[pox]\d+)?)*\b')
+_HANDLE_BEFORE_FILE = re.compile(r'\bd\d+\s*[–—:-]\s*(?=[`*_]*[\w.-]+\.pdf)')
+# [W1] or [W1, W2]: web sources (tools/web.py).
+_WEB_GROUP = re.compile(r'\[(W[1-9]\d*(?:\s*[,;]\s*W[1-9]\d*)*)\]')
+# The evidence ID at the start of a malformed reference: "[E21 in d1.p21]".
+_LEADING_ID = re.compile(r'\[(E[1-9]\d*)(?![\d])')
+
+
 def _without_handles(text: str) -> str:
+    """Strip both parenthesized and bare handles (for ask_student questions/options)."""
     return ' '.join(_HANDLES.sub('', text).split())
+
+
+def _without_document_handles(text: str) -> str:
+    """Strip handles next to file names in an answer while leaving fenced code blocks intact."""
+    parts = re.split(r'(```[\s\S]*?```)', text)
+    return ''.join(
+        part if part.startswith('```')
+        else _HANDLE_BEFORE_FILE.sub('', _HANDLE_GROUP.sub('', part))
+        for part in parts
+    )
+
+
+def web_citations(text: str, web_tools: WebTools | None) -> tuple[str, list[dict] | None]:
+    """Keep only web IDs returned by this run, and return those cited sources (or None)."""
+    if web_tools is None:
+        return text, None
+    used: set[str] = set()
+
+    def keep(match):
+        ids = [i for i in re.split(r'\s*[,;]\s*', match.group(1)) if i in web_tools.sources]
+        used.update(ids)
+        return f"[{', '.join(ids)}]" if ids else ''
+
+    text = _WEB_GROUP.sub(keep, text)
+    return text, web_tools.cited(used) or None
+
+
+def _cleaned_refs(text: str, permitted) -> str:
+    """Strip document handles and normalize malformed refs like '[E21 in d1.p21]' -> '[E21]'."""
+    text = _without_document_handles(text)
+    for ref in malformed_refs(text):
+        head = _LEADING_ID.match(ref)
+        if head and head.group(1) in permitted:
+            text = text.replace(ref, f'[{head.group(1)}]')
+    return text
 
 
 class AskStudentArgs(BaseModel):
@@ -157,53 +208,6 @@ ASK_STUDENT = {'type': 'function', 'function': {
                     'alone, never for a question the course answers.'),
     'parameters': AskStudentArgs.model_json_schema()}}
 ASK_ALONE = 'error: call ask_student alone, after the other tools have returned'
-# Handles a student cannot use, removed from an answer without a model call:
-# "(d1/d7)", "(d6.p19)", and "d1 – " written before a file name.
-_HANDLE_GROUP = re.compile(r'\s*\(\s*d\d+(?:\.[pox]\d+)?(?:\s*[/,;]\s*d\d+(?:\.[pox]\d+)?)*\s*\)')
-# Also a bare handle: "d2", "d6.p23" (the question back of ask_student).
-_HANDLES = re.compile(_HANDLE_GROUP.pattern + r'|\bd\d+(?:\.[pox]\d+)?(?:\s*/\s*d\d+(?:\.[pox]\d+)?)*\b')
-_HANDLE_BEFORE_FILE = re.compile(r'\bd\d+\s*[–—:-]\s*(?=[`*_]*[\w.-]+\.pdf)')
-
-
-# [W1] or [W1, W2]: web sources (tools/web.py).
-_WEB_GROUP = re.compile(r'\[(W[1-9]\d*(?:\s*[,;]\s*W[1-9]\d*)*)\]')
-
-
-def web_citations(text: str, web_tools: WebTools | None) -> tuple[str, list[dict] | None]:
-    """The answer with only web IDs the run returned, and those sources (None: none)."""
-    if web_tools is None:
-        return text, None
-    used = set()
-
-    def keep(match):
-        ids = [i for i in re.split(r'\s*[,;]\s*', match.group(1)) if i in web_tools.sources]
-        used.update(ids)
-        return f"[{', '.join(ids)}]" if ids else ''
-    text = _WEB_GROUP.sub(keep, text)
-    return text, web_tools.cited(used) or None
-
-
-def _without_document_handles(text: str) -> str:
-    """The answer without handles next to file names, code blocks unchanged."""
-    parts = re.split(r'(```[\s\S]*?```)', text)
-    return ''.join(part if part.startswith('```') else
-                   _HANDLE_BEFORE_FILE.sub('', _HANDLE_GROUP.sub('', part)) for part in parts)
-
-
-# The evidence ID at the start of a malformed reference: "[E21 in d1.p21]".
-_LEADING_ID = re.compile(r'\[(E[1-9]\d*)(?![\d])')
-
-
-def _cleaned_refs(text: str, permitted) -> str:
-    """The answer without document handles, and with "[E21 in d1.p21]" or
-    "[E8.p14.b1]" (a valid ID with extra parts) written as "[E21]", without a
-    model call. Used on the answer and again on its corrected version."""
-    text = _without_document_handles(text)
-    for ref in malformed_refs(text):
-        head = _LEADING_ID.match(ref)
-        if head and head.group(1) in permitted:
-            text = text.replace(ref, f'[{head.group(1)}]')
-    return text
 
 
 CATALOGUE_NOTE = ('Course files of this lab (handle, file, pages). The files of this TP are '
@@ -337,8 +341,8 @@ def partial_answer(state: dict, language: str | None = None, *, max_pages: int =
 
 
 def step_of(name: str, arguments: str | None, result: str) -> dict | None:
-    """What one tool call did, in a few fields the page words itself:
-    {tool, query?, file?, page?, count?, url?, ok}. None for the checklist."""
+    """Summarize one tool call for the UI process line:
+    ``{tool, query?, file?, page?, count?, url?, ok}``, or None to omit."""
     try:
         args = json.loads(arguments or '{}')
         args = args if isinstance(args, dict) else {}
@@ -407,6 +411,28 @@ def step_of(name: str, arguments: str | None, result: str) -> dict | None:
     return None
 
 
+# ===================================================================
+# Research run state & ReAct loop
+# ===================================================================
+
+
+@dataclass
+class _RunState:
+    """Mutable per-run state threaded through ResearchRunner helper methods."""
+    messages: list[dict]
+    offered: list[dict]
+    language: str
+    start: float
+    usage: list[dict] = field(default_factory=list)
+    trace: list[dict] = field(default_factory=list)
+    model_calls: int = 0
+    tools_open: bool = True
+    drafted: bool = False
+    seen_pages: set = field(default_factory=set)
+    no_lead: int = 0
+    no_lead_sent: bool = False
+
+
 class ResearchRunner:
     def __init__(self, course_tools: CourseTools, model, *, max_tool_calls: int = 8,
                  research_timeout: float = 45.0, total_timeout: float = 60.0,
@@ -416,8 +442,6 @@ class ResearchRunner:
                  on_phase: Callable[[str], None] | None = None,
                  on_step: Callable[[dict], None] | None = None,
                  on_draft: Callable[[str | None], None] | None = None,
-                 on_tasks: Callable[[list[dict]], None] | None = None,
-                 offer_tasks: bool = True,
                  web_tools: WebTools | None = None,
                  code_tools: CodeTools | None = None,
                  file_tools: FileTools | None = None,
@@ -428,28 +452,17 @@ class ResearchRunner:
         self.research_timeout, self.total_timeout = research_timeout, total_timeout
         self.model_timeout, self.max_input_tokens = model_timeout, max_input_tokens
         self.final_reserve, self.clock = final_reserve, clock
-        # lead_min_score: the reranker bound of a search page (min_score_for);
-        # no_lead_calls 0 never sends NO_LEAD_TURN.
+        # lead_min_score: reranker bound for a search lead; no_lead_calls=0 disables NO_LEAD_TURN.
         self.lead_min_score, self.no_lead_calls = lead_min_score, no_lead_calls
         self.on_phase = on_phase or (lambda _phase: None)
-        # on_step(step): what one tool call did, for the page's process line
-        # (step_of below); not stored.
         self.on_step = on_step or (lambda _step: None)
-        # on_draft(text) receives the reply text as the model writes it, and
-        # on_draft(None) when that draft is withdrawn. A draft is not checked;
-        # the student sees the checked answer once the run ends.
+        # on_draft(text) streams reply chunks; on_draft(None) withdraws the draft.
         self.on_draft = on_draft
-        # The task checklist (tools/tasks.py, from Open WebUI): offered with the
-        # course tools; each change goes to on_tasks(list).
-        self.on_tasks, self.offer_tasks = on_tasks, offer_tasks
-        # Web search (tools/web.py, from Open WebUI): only when the student turned
-        # it on and the lab allows it; None otherwise.
         self.web_tools = web_tools
-        # Python in the student's browser (tools/code.py, from Open WebUI): only
-        # when the student turned it on and the lab allows it; None otherwise.
         self.code_tools = code_tools
-        # The student's long attached files (tools/files.py); None: no file was cut.
         self.file_tools = file_tools
+
+    # -- run orchestration ---------------------------------------------------
 
     async def run(self, question: str, *, history: list[dict] | None = None,
                   teaching_rules: str = '', research_note: str = '',
@@ -457,318 +470,362 @@ class ResearchRunner:
                   allow_ask: bool = False, answer_language: str | None = None,
                   memory_context: str = '', attachment_context: str = '',
                   images: list[str] | None = None, exam_no_files: bool = False) -> ResearchResult:
-        """history: earlier chat turns ({'role', 'content'}), oldest first.
-        allow_ask: offer ask_student (the chat does, except right after a question back).
-        answer_language: the language name agent/language.ask_language gave
-        ('French', 'German', ...); None uses the generic language sentence.
-        earlier_citations: the stored citations of those answers by [E#] label;
-        an answer may cite them again (a follow-up answered from the history).
-        memory_context: the student's notes for this question (agent/context/memory.py),
-        added at the end of the question; not stored with it.
-        attachment_context, images: what the question attaches (agent/context/attachments.py):
-        text after the question, images as image parts of the question.
-        exam_no_files: the class is in exam mode and its teacher allowed no file
-        (the scope is empty): no tools at all, stop reason exam_no_files."""
+        """Run the single-conversation ReAct loop and return a verified ResearchResult.
+
+        Args:
+            question: The student's message.
+            history: Earlier chat turns ({'role', 'content'}), oldest first.
+            teaching_rules: Active teacher rules (class, lab, student) plus exam notice.
+            research_note: Optional deep-research instruction appended to the system prompt.
+            earlier_citations: Citations of earlier turns by [E#] label (may be re-cited).
+            allow_ask: Offer ask_student (disabled right after a clarification turn).
+            answer_language: Target language from context/language.py, or None for generic rule.
+            memory_context: Student's about-me + recalled class notes (not persisted).
+            attachment_context, images: Attached file text and image data URLs.
+            exam_no_files: Exam mode with zero allowed files -> no tools offered.
+        """
         tools = self.course_tools
-        usage: list[dict] = []
-        trace: list[dict] = []
-        start = self.clock()
-        model_calls = 0
-        # The lab's files with their handles, so a question naming a course and
-        # a page needs no guess (the same text for every run of the lab, so the
-        # model server can reuse the cached prefix).
         catalogue = await tools.catalogue()
-        system = (system_prompt(self.max_tool_calls, tools.max_visual_calls)
-                  + (('\n' + CATALOGUE_NOTE + '\n' + catalogue) if catalogue else '')
-                  + ('\n' + WEB_NOTE if self.web_tools else '')
-                  + ('\n' + FILE_NOTE if self.file_tools else '')
-                  + '\n' + (self.code_tools.note if self.code_tools else NO_CODE_NOTE)
-                  + '\n' + VISUAL_NOTE
-                  + '\n' + teaching_rules + '\n' + research_note)
-        # Earlier answers are real turns and keep their [E#] IDs, so the model
-        # sees how to cite. The session numbers evidence across runs
-        # (CourseTools first_evidence), so an old ID still names its own
-        # source and may be cited again (earlier_citations).
-        turns = [{'role': m['role'], 'content': m['content']} for m in history or []]
-        # The answer language ends the question and every turn that asks for
-        # the answer (see agent/context/language.py).
         language = with_language('', language_sentence(answer_language))
-        text = (question + (('\n\n' + attachment_context) if attachment_context else '')
-                + (('\n\n' + memory_context) if memory_context else '') + language)
-        content = ([{'type': 'text', 'text': text},
-                    *({'type': 'image_url', 'image_url': {'url': url}} for url in images)]
-                   if images else text)
-        messages = [{'role': 'system', 'content': system}, *turns, {'role': 'user', 'content': content}]
-        tools_open, answer, stop = True, '', 'budget_exhausted'
-        retried = False
-        read_turn_sent = False
-        drafted = False  # draft text was sent and not withdrawn
-        offered = (COURSE_TOOLS + ([ASK_STUDENT] if allow_ask else []) + (TASK_TOOLS if self.offer_tasks else [])
-                   + (WEB_TOOLS if self.web_tools else []) + (CODE_TOOLS if self.code_tools else [])
-                   + (FILE_TOOLS if self.file_tools else []))
-        checklist = TaskList(self.on_tasks)
-        clarification = None
-        seen_pages: set = set()  # pages any search or grep of this run returned
-        no_lead = 0  # searches and greps in a row without a new page
-        no_lead_sent = False
+        messages = self._build_messages(
+            question, catalogue=catalogue, history=history, teaching_rules=teaching_rules,
+            research_note=research_note, memory_context=memory_context,
+            attachment_context=attachment_context, images=images, language=language,
+        )
+        offered = (
+            COURSE_TOOLS
+            + ([ASK_STUDENT] if allow_ask else [])
+            + (WEB_TOOLS if self.web_tools else [])
+            + (CODE_TOOLS if self.code_tools else [])
+            + (FILE_TOOLS if self.file_tools else [])
+        )
+        state = _RunState(messages=messages, offered=offered, language=language, start=self.clock())
 
-        def note(event, **details):
-            # Runner events go to the trace and to the log, next to the tool
-            # lines (a run's turns can be followed in the backend log).
-            trace.append({'event': event, **details})
-            logger.info('research run=%s event=%s %s', tools.scope.run_id, event,
-                        json.dumps(details, ensure_ascii=False)[:300])
-
-        def draft(text):
-            nonlocal drafted
-            drafted = True
-            self.on_draft(text)
-
-        async def call(purpose, with_tools):
-            nonlocal model_calls, drafted
-            # A research call ends with the research time, so the time after it
-            # stays for the answer; the answer may use the total time.
-            end = start + (min(self.research_timeout, self.total_timeout) if with_tools
-                           else self.total_timeout)
-            remaining = min(self.model_timeout, end - self.clock())
-            if remaining <= 0:
-                raise TimeoutError('deadline_exceeded')
-            model_calls += 1
-            tick = self.clock()
-            # Calls that may write the answer are streamed as a draft; a new
-            # one first withdraws the draft of the previous call.
-            streamed = self.on_draft is not None and purpose in ('agent', 'answer')
-            if streamed and drafted:
-                drafted = False
-                self.on_draft(None)
-            try:
-                reply = await asyncio.wait_for(self.model(
-                    self._fit(messages), 8192, remaining, tools=offered or None,
-                    # Withdrawn tools stay listed, so the prompt keeps its start
-                    # and the server reuses what it computed (model.py).
-                    **({} if with_tools or not offered else {'tool_choice': 'none'}),
-                    purpose=purpose, **({'on_text': draft} if streamed else {})), remaining)
-                usage.append(call_usage(purpose, reply, self.clock() - tick))
-                return reply
-            except (Exception, asyncio.CancelledError) as exc:
-                usage.append(call_usage(purpose, None, self.clock() - tick, type(exc).__name__))
-                raise
-
-        def withdraw(reason, reminder=FINISH_TURN):
-            # The system message stays as it was, so its prefix stays cached.
-            nonlocal tools_open
-            tools_open = False
-            messages.append({'role': 'user', 'content': reminder + language})
-            note('tools_withdrawn', reason=reason)
-            self.on_phase('checking_sources')
-
-        # A lab without readable course files: searching would only fail,
-        # call after call, until the budget runs out.
         no_documents = not await tools.document_count()
+        self._configure_document_availability(state, no_documents=no_documents, exam_no_files=exam_no_files)
+
+        answer, stop, clarification = await self._react_loop(
+            state, allow_ask=allow_ask, earlier_citations=earlier_citations,
+            no_documents=no_documents, exam_no_files=exam_no_files,
+        )
+        if clarification is not None:
+            self._note(state, 'finished', stop=stop, answer_chars=len(answer), cited=0)
+            return self._build_result(state, answer, [], stop, [], clarification=clarification)
+
+        # Evidence read in this run plus earlier turns' citations (IDs never repeat per session).
+        permitted = {e.id: e.citation() for e in tools.evidence.all()}
+        permitted.update({k: v for k, v in (earlier_citations or {}).items() if k not in permitted})
+        answer, stop = await self._verify_and_correct_citations(state, answer, stop, permitted)
+        return await self._finalize(state, answer, stop, permitted, answer_language)
+
+    # -- prompt & availability setup -----------------------------------------
+
+    def _build_messages(
+        self, question: str, *, catalogue: str, history: list[dict] | None,
+        teaching_rules: str, research_note: str, memory_context: str,
+        attachment_context: str, images: list[str] | None, language: str,
+    ) -> list[dict]:
+        """Assemble system prompt (cacheable prefix), history turns, and user message."""
+        system = (
+            system_prompt(self.max_tool_calls, self.course_tools.max_visual_calls)
+            + (('\n' + CATALOGUE_NOTE + '\n' + catalogue) if catalogue else '')
+            + ('\n' + WEB_NOTE if self.web_tools else '')
+            + ('\n' + FILE_NOTE if self.file_tools else '')
+            + '\n' + (self.code_tools.note if self.code_tools else NO_CODE_NOTE)
+            + '\n' + VISUAL_NOTE
+            + '\n' + teaching_rules + '\n' + research_note
+        )
+        turns = [{'role': m['role'], 'content': m['content']} for m in history or []]
+        text = (
+            question
+            + (('\n\n' + attachment_context) if attachment_context else '')
+            + (('\n\n' + memory_context) if memory_context else '')
+            + language
+        )
+        content = (
+            [{'type': 'text', 'text': text},
+             *({'type': 'image_url', 'image_url': {'url': url}} for url in images)]
+            if images else text
+        )
+        return [{'role': 'system', 'content': system}, *turns, {'role': 'user', 'content': content}]
+
+    def _configure_document_availability(
+        self, state: _RunState, *, no_documents: bool, exam_no_files: bool,
+    ) -> None:
+        """Withdraw course (or all) tools upfront when the lab has no readable course files."""
         if exam_no_files:
-            # Exam mode turns web search and Python off too (feature_service).
-            # No call of the run had tools, so none are listed.
-            offered = []
-            withdraw('exam_no_files', EXAM_NO_FILES_TURN)
+            state.offered = []
+            self._withdraw_tools(state, 'exam_no_files', EXAM_NO_FILES_TURN)
         elif no_documents and (self.web_tools or self.code_tools):
-            # Only the course tools go: the web or Python stays open for this question.
-            offered = [t for t in offered if t['function']['name'] not in COURSE_TOOL_NAMES]
-            messages.append({'role': 'user', 'content': (NO_DOCUMENTS_WEB_TURN if self.web_tools
-                                                         else NO_DOCUMENTS_CODE_TURN) + language})
-            note('course_tools_withdrawn', reason='no_documents')
+            state.offered = [t for t in state.offered if t['function']['name'] not in COURSE_TOOL_NAMES]
+            reminder = NO_DOCUMENTS_WEB_TURN if self.web_tools else NO_DOCUMENTS_CODE_TURN
+            state.messages.append({'role': 'user', 'content': reminder + state.language})
+            self._note(state, 'course_tools_withdrawn', reason='no_documents')
         elif no_documents:
-            offered = []
-            withdraw('no_documents', NO_DOCUMENTS_TURN)
+            state.offered = []
+            self._withdraw_tools(state, 'no_documents', NO_DOCUMENTS_TURN)
+
+    # -- trace, tool withdrawal & model calls --------------------------------
+
+    def _note(self, state: _RunState, event: str, **details) -> None:
+        state.trace.append({'event': event, **details})
+        logger.info('research run=%s event=%s %s', self.course_tools.scope.run_id, event,
+                    json.dumps(details, ensure_ascii=False)[:300])
+
+    def _withdraw_tools(self, state: _RunState, reason: str, reminder: str = FINISH_TURN) -> None:
+        """Close the tool phase without mutating the system prompt (keeps KV prefix cache warm)."""
+        state.tools_open = False
+        state.messages.append({'role': 'user', 'content': reminder + state.language})
+        self._note(state, 'tools_withdrawn', reason=reason)
+        self.on_phase('checking_sources')
+
+    def _budget_exhausted_reason(self, state: _RunState) -> str | None:
+        if len(self.course_tools.trace) >= self.max_tool_calls:
+            return 'tool_budget'
+        if self.clock() >= state.start + self.research_timeout:
+            return 'research_time'
+        if self._tokens(state.messages) > self.max_input_tokens - self.final_reserve:
+            return 'input_room'
+        return None
+
+    async def _call_model(self, state: _RunState, purpose: str, *, with_tools: bool):
+        # Research calls share research_timeout; final answer calls may use total_timeout.
+        deadline = state.start + (min(self.research_timeout, self.total_timeout) if with_tools
+                                  else self.total_timeout)
+        remaining = min(self.model_timeout, deadline - self.clock())
+        if remaining <= 0:
+            raise TimeoutError('deadline_exceeded')
+        state.model_calls += 1
+        tick = self.clock()
+
+        streamed = self.on_draft is not None and purpose in ('agent', 'answer')
+        if streamed and state.drafted:
+            state.drafted = False
+            self.on_draft(None)
+
+        def emit_draft(chunk: str) -> None:
+            state.drafted = True
+            self.on_draft(chunk)
+
+        try:
+            reply = await asyncio.wait_for(
+                self.model(
+                    self._fit(state.messages), 8192, remaining,
+                    tools=state.offered or None,
+                    # Keep tool schemas listed after withdrawal so KV prefix cache stays valid.
+                    **({} if with_tools or not state.offered else {'tool_choice': 'none'}),
+                    purpose=purpose,
+                    **({'on_text': emit_draft} if streamed else {}),
+                ),
+                remaining,
+            )
+            state.usage.append(call_usage(purpose, reply, self.clock() - tick))
+            return reply
+        except (Exception, asyncio.CancelledError) as exc:
+            state.usage.append(call_usage(purpose, None, self.clock() - tick, type(exc).__name__))
+            raise
+
+    # -- main ReAct loop & tool dispatch -------------------------------------
+
+    async def _react_loop(
+        self, state: _RunState, *, allow_ask: bool,
+        earlier_citations: dict[str, dict] | None,
+        no_documents: bool, exam_no_files: bool,
+    ) -> tuple[str, str, dict | None]:
+        retried_after_withdrawal = False
+        read_turn_sent = False
 
         while True:
-            if tools_open:
-                if len(tools.trace) >= self.max_tool_calls:
-                    withdraw('tool_budget')
-                elif self.clock() >= start + self.research_timeout:
-                    withdraw('research_time')
-                elif self._tokens(messages) > self.max_input_tokens - self.final_reserve:
-                    withdraw('input_room')
+            if state.tools_open:
+                reason = self._budget_exhausted_reason(state)
+                if reason is not None:
+                    self._withdraw_tools(state, reason)
             try:
-                reply = await call('agent' if tools_open else 'answer', tools_open)
+                reply = await self._call_model(
+                    state, 'agent' if state.tools_open else 'answer', with_tools=state.tools_open)
             except (ResearchQuotaExceeded, ResearchRunStopped):
                 raise
             except (TimeoutError, APITimeoutError):
-                # APITimeoutError: the model client's own time limit, the same
-                # seconds as wait_for's; either may come first.
-                if tools_open and self.clock() < start + self.total_timeout:
-                    # The research time ran out during a call: answer with
-                    # the evidence already returned.
-                    withdraw('research_time')
+                if state.tools_open and self.clock() < state.start + self.total_timeout:
+                    self._withdraw_tools(state, 'research_time')
                     continue
-                stop = 'deadline_exceeded'
-                break
+                return '', 'deadline_exceeded', None
             except Exception as exc:
-                note('model_error', type=type(exc).__name__)
-                stop = 'model_unavailable'
-                break
+                self._note(state, 'model_error', type=type(exc).__name__)
+                return '', 'model_unavailable', None
+
             content = (reply.content or '').strip()
-            if tools_open and reply.tool_calls:
-                asks = [c for c in reply.tool_calls if c['name'] == 'ask_student'] if allow_ask else []
-                problem = ''
-                if asks and len(reply.tool_calls) == 1:
-                    try:
-                        ask = AskStudentArgs.model_validate_json(asks[0]['arguments'] or '{}')
-                    except ValidationError as exc:
-                        ask, problem = None, '; '.join(e['msg'] for e in exc.errors(include_url=False))[:200]
-                    if ask is not None:
-                        # A question back ends the run; it states no course
-                        # content, so neither the check nor the correction applies.
-                        clarification = {'question': ask.question.strip(), 'options': ask.options}
-                        answer, stop = clarification['question'], 'clarification'
-                        note('ask_student', **clarification)
-                        break
-                messages.append({'role': 'assistant', 'content': reply.content, 'tool_calls': [
-                    {'id': c['id'], 'type': 'function',
-                     'function': {'name': c['name'], 'arguments': c['arguments'] or '{}'}}
-                    for c in reply.tool_calls]})
-                first_row = len(tools.trace)
-                for c in reply.tool_calls:
-                    if c in asks:
-                        text = ASK_ALONE if len(reply.tool_calls) > 1 else f'error: invalid_arguments ({problem})'
-                    elif self.offer_tasks and c['name'] in TASK_TOOL_NAMES:
-                        # Not a course tool: no budget, no evidence.
-                        text = checklist.call(c['name'], c['arguments'])
-                    elif self.web_tools and c['name'] in WEB_TOOL_NAMES:
-                        # Its own budget; its sources are W#, not course evidence.
-                        self.on_phase('searching_web')
-                        text = await self.web_tools.call(c['name'], c['arguments'])
-                    elif self.file_tools and c['name'] in FILE_TOOL_NAMES:
-                        # The student's file: its own budget, never course evidence.
-                        text = await self.file_tools.call(c['name'], c['arguments'])
-                    elif self.code_tools and c['name'] in CODE_TOOL_NAMES:
-                        # Its own budget; the wait for the browser is not research time.
-                        self.on_phase('running_code')
-                        tick, real_tick = self.clock(), time.monotonic()
-                        text = await self.code_tools.call(c['name'], c['arguments'])
-                        start += self.clock() - tick
-                        tools.started += time.monotonic() - real_tick   # CourseTools' own clock
-                    else:
-                        text = await self._tool(c['name'], c['arguments'])
-                    messages.append({'role': 'tool', 'tool_call_id': c['id'], 'content': text})
-                    step = step_of(c['name'], c['arguments'], text)
-                    if step:
-                        self.on_step(step)
-                note('turn', tools=[c['name'] for c in reply.tool_calls], text=reply.content[:200])
-                # show_page only attaches course slides below the answer and returns no new
-                # course text: when the model writes its final answer and calls show_page
-                # in the same turn, keep that answer directly instead of clearing the draft
-                # and forcing a stub closing turn.
-                if (all(c['name'] == 'show_page' for c in reply.tool_calls)
-                        and (len(content) >= 120 or cited_ids(content))
-                        and not _has_tool_markup(content)):
-                    answer, stop = content, 'finished'
-                    break
-                for row in tools.trace[first_row:]:
-                    pages = lead_pages(row, self.lead_min_score)
-                    if pages is not None:
-                        no_lead = 0 if pages - seen_pages else no_lead + 1
-                        seen_pages |= pages
-                if self.no_lead_calls and no_lead >= self.no_lead_calls and not no_lead_sent:
-                    no_lead_sent = True
-                    messages.append({'role': 'user', 'content': NO_LEAD_TURN.format(n=no_lead)})
-                    note('no_new_leads', calls=no_lead)
+            if state.tools_open and reply.tool_calls:
+                outcome = await self._dispatch_tool_calls(state, reply, content, allow_ask=allow_ask)
+                if outcome is not None:
+                    return outcome
                 continue
-            if not tools_open and (reply.tool_calls or _has_tool_markup(reply.content)) and not retried:
-                retried = True
-                messages.append({'role': 'user', 'content': FINISH_RETRY + language})
-                note('tool_markup_after_withdrawal')
+
+            if not state.tools_open and (reply.tool_calls or _has_tool_markup(reply.content)) and not retried_after_withdrawal:
+                retried_after_withdrawal = True
+                state.messages.append({'role': 'user', 'content': FINISH_RETRY + state.language})
+                self._note(state, 'tool_markup_after_withdrawal')
                 continue
-            unknown = (cited_ids(reply.content) - {e.id for e in tools.evidence.all()}
+
+            unknown = (cited_ids(reply.content)
+                       - {e.id for e in self.course_tools.evidence.all()}
                        - set(earlier_citations or {}))
-            if tools_open and unknown and not read_turn_sent:
-                # IDs nothing returned: the model wrote from memory. While the
-                # tools are open it can still read; the correction turn after
-                # the loop has no tools.
+            if state.tools_open and unknown and not read_turn_sent:
+                # Model cited IDs no tool returned yet: let it read while tools are still open.
                 read_turn_sent = True
-                messages.append({'role': 'assistant', 'content': reply.content})
-                messages.append({'role': 'user', 'content': READ_TURN.format(
-                    ids=', '.join(sorted(unknown, key=lambda x: int(x[1:])))) + language})
-                note('unknown_ids_read_turn', ids=sorted(unknown))
+                state.messages.append({'role': 'assistant', 'content': reply.content})
+                state.messages.append({'role': 'user', 'content': READ_TURN.format(
+                    ids=', '.join(sorted(unknown, key=lambda x: int(x[1:])))) + state.language})
+                self._note(state, 'unknown_ids_read_turn', ids=sorted(unknown))
                 continue
-            answer = reply.content.strip()
-            # finished: the model stopped calling tools by itself.
+
             stop = ('exam_no_files' if exam_no_files
-                    else 'no_documents' if no_documents and (not tools_open or self.web_tools or self.code_tools)
-                    else 'finished' if tools_open else 'budget_exhausted')
-            break
+                    else 'no_documents' if no_documents and (not state.tools_open or self.web_tools or self.code_tools)
+                    else 'finished' if state.tools_open else 'budget_exhausted')
+            return content, stop, None
 
-        if clarification is not None:
-            note('finished', stop=stop, answer_chars=len(answer), cited=0)
-            return ResearchResult(answer, [], stop, [], len(tools.trace), model_calls,
-                                  tools.trace + trace, usage, clarification=clarification,
-                                  tasks=checklist.tasks or None,
-                                  code_runs=self.code_tools.runs if self.code_tools and self.code_tools.runs else None)
+    async def _dispatch_tool_calls(
+        self, state: _RunState, reply, content: str, *, allow_ask: bool,
+    ) -> tuple[str, str, dict | None] | None:
+        """Execute one turn's tool calls; return (answer, stop, clarification) if the turn ends the run."""
+        tools = self.course_tools
+        asks = [c for c in reply.tool_calls if c['name'] == 'ask_student'] if allow_ask else []
+        ask_error = ''
+        if asks and len(reply.tool_calls) == 1:
+            try:
+                ask = AskStudentArgs.model_validate_json(asks[0]['arguments'] or '{}')
+            except ValidationError as exc:
+                ask = None
+                ask_error = '; '.join(e['msg'] for e in exc.errors(include_url=False))[:200]
+            if ask is not None:
+                clarification = {'question': ask.question.strip(), 'options': ask.options}
+                self._note(state, 'ask_student', **clarification)
+                return clarification['question'], 'clarification', clarification
 
-        # Evidence read in this run, then earlier answers' sources (their IDs
-        # never repeat within a session, see CourseTools first_evidence).
-        permitted = {e.id: e.citation() for e in tools.evidence.all()}
-        permitted.update({k: v for k, v in (earlier_citations or {}).items() if k not in permitted})
+        state.messages.append({'role': 'assistant', 'content': reply.content, 'tool_calls': [
+            {'id': c['id'], 'type': 'function',
+             'function': {'name': c['name'], 'arguments': c['arguments'] or '{}'}}
+            for c in reply.tool_calls
+        ]})
+        first_row = len(tools.trace)
+        for c in reply.tool_calls:
+            if c in asks:
+                text = ASK_ALONE if len(reply.tool_calls) > 1 else f'error: invalid_arguments ({ask_error})'
+            elif self.web_tools and c['name'] in WEB_TOOL_NAMES:
+                self.on_phase('searching_web')
+                text = await self.web_tools.call(c['name'], c['arguments'])
+            elif self.file_tools and c['name'] in FILE_TOOL_NAMES:
+                text = await self.file_tools.call(c['name'], c['arguments'])
+            elif self.code_tools and c['name'] in CODE_TOOL_NAMES:
+                # Browser wait time does not count against the research deadline.
+                self.on_phase('running_code')
+                tick, real_tick = self.clock(), time.monotonic()
+                text = await self.code_tools.call(c['name'], c['arguments'])
+                state.start += self.clock() - tick
+                tools.started += time.monotonic() - real_tick
+            else:
+                text = await self._tool(c['name'], c['arguments'])
+            state.messages.append({'role': 'tool', 'tool_call_id': c['id'], 'content': text})
+            step = step_of(c['name'], c['arguments'], text)
+            if step:
+                self.on_step(step)
+
+        self._note(state, 'turn', tools=[c['name'] for c in reply.tool_calls], text=reply.content[:200])
+
+        # If the model wrote its full answer alongside show_page (which returns no new text),
+        # finish immediately instead of wiping the draft for a redundant closing turn.
+        if (all(c['name'] == 'show_page' for c in reply.tool_calls)
+                and (len(content) >= 120 or cited_ids(content))
+                and not _has_tool_markup(content)):
+            return content, 'finished', None
+
+        for row in tools.trace[first_row:]:
+            pages = lead_pages(row, self.lead_min_score)
+            if pages is not None:
+                state.no_lead = 0 if pages - state.seen_pages else state.no_lead + 1
+                state.seen_pages |= pages
+        if self.no_lead_calls and state.no_lead >= self.no_lead_calls and not state.no_lead_sent:
+            state.no_lead_sent = True
+            state.messages.append({'role': 'user', 'content': NO_LEAD_TURN.format(n=state.no_lead)})
+            self._note(state, 'no_new_leads', calls=state.no_lead)
+        return None
+
+    # -- citation verification & final result --------------------------------
+
+    async def _verify_and_correct_citations(
+        self, state: _RunState, answer: str, stop: str, permitted: dict[str, dict],
+    ) -> tuple[str, str]:
+        """Clean malformed refs without a model call, then allow at most one correction turn."""
         answer = _cleaned_refs(answer, permitted)
         cited = cited_ids(answer)
         malformed = malformed_refs(answer)
-        if answer and (cited - permitted.keys() or malformed):
-            # One turn to correct unknown IDs and references that are not IDs.
-            # A malformed reference left after it stays in the text.
-            messages.append({'role': 'assistant', 'content': answer})
-            messages.append({'role': 'user', 'content':
-                             ('Your answer writes references that are not evidence IDs: '
-                              + ', '.join(malformed[:5]) + '. ' if malformed else '')
-                             + ('Your answer cites unknown evidence IDs. ' if cited - permitted.keys() else '')
-                             + 'Cite exactly as [E3], using only these existing IDs: '
-                             + (', '.join(sorted(permitted, key=lambda x: int(x[1:]))) or '(none)')
-                             + '. Never write handles. Correct the answer without inventing sources. '
-                             'The student has not seen it yet: write the whole answer for the student, '
-                             'without mentioning this correction, an earlier version, or which pages '
-                             'you did or did not read.' + language})
-            note('citation_correction', unknown=sorted(cited - permitted.keys()), malformed=malformed[:5])
-            # Its IDs were all valid, only some references were malformed: an
-            # unusable correction (empty, a tool call, unknown IDs) keeps it
-            # rather than lose the whole answer.
-            fallback = answer if not cited - permitted.keys() else ''
-            try:
-                answer = (await call('citation_correction', False)).content.strip()
-            except (ResearchQuotaExceeded, ResearchRunStopped):
-                raise
-            except Exception as exc:
-                note('model_error', type=type(exc).__name__)
-                answer = ''
-            answer = _cleaned_refs(answer, permitted)
-            invented = bool(cited_ids(answer) - permitted.keys())
-            # A correction that drops every citation of an answer whose IDs
-            # were valid is a note about the correction, not the answer.
-            lost = bool(fallback and cited_ids(fallback) and not cited_ids(answer))
-            if not answer or _has_tool_markup(answer) or invented or lost:
-                answer = fallback
-                if invented and not fallback:
-                    stop = 'invalid_evidence_ids'
-            cited = cited_ids(answer)
+        if not (answer and (cited - permitted.keys() or malformed)):
+            return answer, stop
 
-        def result(text, citations, reason, unresolved):
-            text, web_sources = web_citations(text, self.web_tools)
-            return ResearchResult(text, citations, reason, unresolved, len(tools.trace), model_calls,
-                                  tools.trace + trace, usage, tasks=checklist.tasks or None,
-                                  web_sources=web_sources,
-                                  code_runs=self.code_tools.runs if self.code_tools and self.code_tools.runs else None,
-                                  shown_pages=tools.shown_pages or None)
+        state.messages.append({'role': 'assistant', 'content': answer})
+        state.messages.append({'role': 'user', 'content': (
+            ('Your answer writes references that are not evidence IDs: '
+             + ', '.join(malformed[:5]) + '. ' if malformed else '')
+            + ('Your answer cites unknown evidence IDs. ' if cited - permitted.keys() else '')
+            + 'Cite exactly as [E3], using only these existing IDs: '
+            + (', '.join(sorted(permitted, key=lambda x: int(x[1:]))) or '(none)')
+            + '. Never write handles. Correct the answer without inventing sources. '
+            'The student has not seen it yet: write the whole answer for the student, '
+            'without mentioning this correction, an earlier version, or which pages '
+            'you did or did not read.' + state.language
+        )})
+        self._note(state, 'citation_correction',
+                   unknown=sorted(cited - permitted.keys()), malformed=malformed[:5])
+        # Keep the pre-correction answer as fallback if only formatting was wrong (all IDs valid).
+        fallback = answer if not (cited - permitted.keys()) else ''
+        try:
+            answer = (await self._call_model(state, 'citation_correction', with_tools=False)).content.strip()
+        except (ResearchQuotaExceeded, ResearchRunStopped):
+            raise
+        except Exception as exc:
+            self._note(state, 'model_error', type=type(exc).__name__)
+            answer = ''
 
-        unresolved = []
+        answer = _cleaned_refs(answer, permitted)
+        invented = bool(cited_ids(answer) - permitted.keys())
+        lost = bool(fallback and cited_ids(fallback) and not cited_ids(answer))
+        if not answer or _has_tool_markup(answer) or invented or lost:
+            answer = fallback
+            if invented and not fallback:
+                stop = 'invalid_evidence_ids'
+        return answer, stop
+
+    async def _finalize(
+        self, state: _RunState, answer: str, stop: str,
+        permitted: dict[str, dict], answer_language: str | None,
+    ) -> ResearchResult:
+        """Fallback to verified page list if no usable answer, recheck access, and build result."""
+        unresolved: list[str] = []
         if not answer or _has_tool_markup(answer):
             stop = stop if stop not in ('finished', 'budget_exhausted') else 'no_answer'
-            answer = partial_answer(tools.state(), answer_language)
+            answer = partial_answer(self.course_tools.state(), answer_language)
             stop, unresolved = 'partial_' + stop, ['research_incomplete']
-            # The listed pages are cited, so the student can open them.
-            cited = cited_ids(answer)
+        cited = cited_ids(answer)
         self.on_phase('checking_sources')
-        citations = await cited_sources(tools, permitted, cited)
+        citations = await cited_sources(self.course_tools, permitted, cited)
         if citations is None:
-            return result('Course access changed. Please retry.', [], 'access_revoked', ['access changed'])
-        note('finished', stop=stop, answer_chars=len(answer), cited=len(citations))
-        return result(answer, citations, stop, unresolved)
+            return self._build_result(state, 'Course access changed. Please retry.', [],
+                                      'access_revoked', ['access changed'])
+        self._note(state, 'finished', stop=stop, answer_chars=len(answer), cited=len(citations))
+        return self._build_result(state, answer, citations, stop, unresolved)
+
+    def _build_result(
+        self, state: _RunState, text: str, citations: list[dict], stop: str,
+        unresolved: list[str], *, clarification: dict | None = None,
+    ) -> ResearchResult:
+        text, web_sources = web_citations(text, self.web_tools) if clarification is None else (text, None)
+        code_runs = self.code_tools.runs if self.code_tools and self.code_tools.runs else None
+        return ResearchResult(
+            text, citations, stop, unresolved, len(self.course_tools.trace), state.model_calls,
+            self.course_tools.trace + state.trace, state.usage,
+            clarification=clarification, web_sources=web_sources, code_runs=code_runs,
+            shown_pages=self.course_tools.shown_pages or None if clarification is None else None,
+        )
 
     async def _tool(self, name: str, arguments: str) -> str:
         error = None

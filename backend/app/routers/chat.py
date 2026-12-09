@@ -17,8 +17,9 @@ import json
 import logging
 import time
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from types import MappingProxyType
+from typing import Any, Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
@@ -91,35 +92,52 @@ def _history_budget(context: int | None, limits) -> int:
     return history_budget(context, limits.history_context_percent)
 
 
-def _research_frames(items):
-    """SSE frames for queued research events: a phase name is a status event;
-    ('draft', text) adds draft text, ('draft', None) withdraws the draft;
-    ('tasks', list) is the model's task checklist as it is now; ('code', {id, code,
-    where}) shows a Python run (and asks the browser to run it when where is
-    "browser"), ('code_output', {id, output}) is what a server run returned
-    (agent/tools/code.py); ('step', {...}) is
-    what one tool call did (runner.step_of), for the process line;
-    ('question', {user_message_id}) is the saved question's id.
-    Consecutive draft text goes out as one frame."""
-    frames, text = [], ''
+# Phase names emitted as `event: status` while a tool runs.
+_STREAMED_PHASES = frozenset({
+    'finding', 'reading', 'checking_image', 'checking_sources', 'searching_web', 'running_code',
+})
+# Queued tuple events forwarded directly as named SSE frames.
+_DIRECT_EVENTS = frozenset({'code', 'code_output', 'step', 'question'})
+
+
+def _sse(event: str | None, payload: Any, *, ensure_ascii: bool = True) -> str:
+    """Format one server-sent event frame."""
+    data = json.dumps(payload, ensure_ascii=ensure_ascii)
+    return f"event: {event}\ndata: {data}\n\n" if event else f"data: {data}\n\n"
+
+
+def _research_frames(items) -> list[str]:
+    """Turn queued research items into SSE frames, coalescing consecutive draft chunks.
+
+    Item shapes:
+    - ``str``: a phase name -> ``event: status``
+    - ``('draft', str)``: streamed draft text (coalesced) -> ``event: draft``
+    - ``('draft', None)``: withdraw previous draft -> ``event: draft_reset``
+    - ``('code' | 'code_output' | 'step' | 'question', dict)``: named SSE event
+    """
+    frames: list[str] = []
+    draft_buf = ''
+
+    def flush_draft() -> None:
+        nonlocal draft_buf
+        if draft_buf:
+            frames.append(_sse('draft', draft_buf))
+            draft_buf = ''
+
     for item in [*items, None]:
-        if isinstance(item, tuple) and item[0] in ('tasks', 'code', 'code_output', 'step', 'question'):
-            if text:
-                frames.append(f"event: draft\ndata: {json.dumps(text)}\n\n")
-                text = ''
-            frames.append(f"event: {item[0]}\ndata: {json.dumps(item[1], ensure_ascii=False)}\n\n")
-            continue
-        if isinstance(item, tuple) and item[1] is not None:
-            text += item[1]
-            continue
-        if text:
-            frames.append(f"event: draft\ndata: {json.dumps(text)}\n\n")
-            text = ''
-        if isinstance(item, tuple):
-            frames.append("event: draft_reset\ndata: {}\n\n")
-        elif item is not None:
-            frames.append(f"event: status\ndata: {json.dumps({'phase': item})}\n\n")
+        if isinstance(item, tuple) and item[0] in _DIRECT_EVENTS:
+            flush_draft()
+            frames.append(_sse(item[0], item[1], ensure_ascii=False))
+        elif isinstance(item, tuple) and item[1] is not None:
+            draft_buf += item[1]
+        else:
+            flush_draft()
+            if isinstance(item, tuple):
+                frames.append("event: draft_reset\ndata: {}\n\n")
+            elif item is not None:
+                frames.append(_sse('status', {'phase': item}))
     return frames
+
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -137,8 +155,469 @@ async def _refuse(db: AsyncSession, user: User, lab_id, reason: str, code: int, 
 
 
 # ===================================================================
-# POST /api/chat/stream
+# POST /api/chat/stream — request validation, context build, SSE loop
 # ===================================================================
+
+
+@dataclass
+class _GateContext:
+    """Validated session, lab permissions, attachments, and edit-version state."""
+    session: Session
+    lab_id: uuid.UUID
+    class_id: uuid.UUID
+    exam_mode: bool
+    allowed: dict[str, bool]
+    attachments: list[dict]
+    version: tuple[uuid.UUID, list[uuid.UUID]] | None
+    replaced: list[uuid.UUID]
+
+
+@dataclass
+class _ResearchContext:
+    """Everything the SSE generator needs once DB gates and lookups succeed."""
+    user_id: uuid.UUID
+    lab_id: uuid.UUID
+    class_id: uuid.UUID
+    request_id: str
+    scope: Any
+    snapshot: dict[str, str]
+    exam_mode: bool
+    exam_no_files: bool
+    deep: bool
+    web: bool
+    run_code: bool
+    compact: bool
+    memory_on: bool
+    about: str
+    allow_ask: bool
+    attachments: list[dict]
+    version: tuple[uuid.UUID, list[uuid.UUID]] | None
+    loaded: Any
+    earlier_citations: dict[str, dict]
+    attachment_block: str
+    images: list[str]
+    long_files: list[dict]
+    teaching_rules: str
+    llm_config: dict[str, Any]
+    agent: Endpoint
+    vlm: Endpoint
+    vision: ResearchVision | None
+    context_limit: int | None
+    limits: Any
+    embedder: Callable
+    embed_query: Callable
+    research_factory: async_sessionmaker
+
+
+async def _resolve_question_version(
+    db: AsyncSession, session_id: uuid.UUID, version_of: uuid.UUID | None,
+) -> tuple[tuple[uuid.UUID, list[uuid.UUID]] | None, list[uuid.UUID]]:
+    """Validate an edit/retry of the latest question and list messages it supersedes."""
+    if version_of is None:
+        return None, []
+    target = await db.get(Message, version_of)
+    if (target is None or target.session_id != session_id
+            or target.sender != SenderType.user or target.superseded_at is not None):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "message_not_found")
+    later_question = await db.scalar(select(Message.id).where(
+        Message.session_id == session_id, Message.sender == SenderType.user,
+        Message.superseded_at.is_(None), Message.created_at > target.created_at).limit(1))
+    if later_question is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "not_latest_question")
+    replaced = list((await db.scalars(select(Message.id).where(
+        Message.session_id == session_id, Message.superseded_at.is_(None),
+        Message.created_at >= target.created_at))).all())
+    return (target.version_of or target.id, replaced), replaced
+
+
+async def _authorize_chat_request(
+    db: AsyncSession, user: User, body: ChatStreamRequest,
+) -> _GateContext:
+    """Run all pre-flight gate checks before starting a research run."""
+    session = (await db.execute(select(Session).where(
+        Session.id == body.session_id, Session.user_id == user.id,
+        Session.is_deleted.is_(False), visible_in_exam(),
+    ))).scalar_one_or_none()
+    if session is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
+    if session.lab_id is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "session_without_lab")
+    lab_id = session.lab_id
+
+    lab = (await db.execute(select(Lab).where(
+        Lab.id == lab_id, Lab.is_active.is_(True), Lab.is_deleted.is_(False),
+    ))).scalar_one_or_none()
+    if lab is None:
+        await _refuse(db, user, lab_id, 'lab_locked', status.HTTP_403_FORBIDDEN,
+                      "This lab is locked or no longer available")
+    class_id = lab.class_id
+
+    # The owning teacher's test-drive session bypasses student enrollment checks.
+    is_owner_test_drive = False
+    if session.is_test:
+        owner_id = await db.scalar(select(Class.teacher_id).where(Class.id == class_id))
+        is_owner_test_drive = owner_id == user.id
+    if not is_owner_test_drive:
+        membership = await db.scalar(select(ClassStudent.class_id).where(
+            ClassStudent.class_id == class_id, ClassStudent.student_id == user.id))
+        if membership is None:
+            await _refuse(db, user, lab_id, 'not_member', status.HTTP_403_FORBIDDEN,
+                          "You are not a member of the class that owns this lab")
+
+    class_features, class_exam = (await db.execute(
+        select(Class.features, Class.exam_mode).where(Class.id == class_id))).one()
+    exam_mode = bool(class_exam)
+    allowed = feature_service.effective(class_features, lab.feature_overrides, exam_mode=exam_mode)
+
+    attachments: list[dict] = []
+    if body.tools or body.attachments:
+        if not all(allowed[tool] for tool in body.tools):
+            await _refuse(db, user, lab_id, 'feature_off', status.HTTP_403_FORBIDDEN, 'feature_off')
+        try:
+            attachments = await chat_file_service.resolve_attachments(
+                db, body.attachments, user_id=user.id, session_id=session.id,
+                lab_id=lab_id, class_id=class_id, exam_mode=exam_mode, allowed=allowed)
+        except chat_file_service.AttachmentError as exc:
+            await _refuse(db, user, lab_id, exc.code, exc.status, exc.code)
+
+    version, replaced = await _resolve_question_version(db, session.id, body.version_of)
+
+    # Quota is checked once at start: a started question always finishes.
+    blocked = (await quota_service.usage(db, user)).blocked
+    if blocked:
+        await _refuse(db, user, lab_id, f'{blocked}_quota', status.HTTP_429_TOO_MANY_REQUESTS,
+                      f'{blocked}_quota_reached')
+    if 'web' in body.tools and not settings.WEB_SEARCH_URL:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "web_search_not_configured")
+
+    return _GateContext(
+        session=session, lab_id=lab_id, class_id=class_id, exam_mode=exam_mode,
+        allowed=allowed, attachments=attachments, version=version, replaced=replaced,
+    )
+
+
+def _resolve_agent_endpoint(llm_config: dict[str, Any]) -> Endpoint:
+    agent = llm_config.get('agent_endpoint') or Endpoint(
+        llm_config['agent_base_url'], llm_config['agent_api_key'], llm_config['agent_model'])
+    if not agent.model or not agent.base_url:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, 'agent_model_not_configured')
+    return agent
+
+
+async def _build_research_context(
+    db: AsyncSession,
+    user: User,
+    body: ChatStreamRequest,
+    gate: _GateContext,
+    llm_config: dict[str, Any],
+    agent: Endpoint,
+) -> _ResearchContext:
+    """Load scope, history, attachments, rules, and model clients for the stream."""
+    rule_texts = await rule_service.get_active_rule_texts(db, gate.class_id, gate.lab_id, user.id)
+    context_limit = await context_tokens(agent.base_url, agent.model, agent.api_key)
+    limits = llm_config['research_limits']
+    deep = 'deep' in body.tools
+    if deep:
+        limits = deep_limits(limits)
+    web = 'web' in body.tools
+    # Server Python sandbox follows the teacher's `server_code` switch; the student's
+    # `code` toggle only controls browser execution (or fallback when no server runner).
+    run_code = gate.allowed['server_code'] if settings.PYTHON_RUNNER_URL else ('code' in body.tools)
+
+    try:
+        scope = await create_scope(db, user_id=user.id, session_id=body.session_id,
+                                   exam_only=gate.exam_mode)
+        exam_files = gate.exam_mode and bool(scope.snapshot_revisions)
+        exam_no_files = gate.exam_mode and not exam_files
+
+        # An attached course document narrows this turn's course search to that file.
+        full_scope = scope
+        attached_docs = {a['id'] for a in gate.attachments if a['kind'] == 'document'}
+        if attached_docs:
+            scope = replace(scope, snapshot_revisions=MappingProxyType({
+                d: r for d, r in scope.snapshot_revisions.items() if str(d) in attached_docs}))
+
+        research_factory = async_sessionmaker(db.bind, expire_on_commit=False)
+        runs = ResearchRuns(research_factory)
+
+        async def earlier_chat(session_id):
+            history, _, _ = await runs.load_context(
+                replace(full_scope, session_id=session_id), limit=HISTORY_MESSAGES)
+            return history
+
+        attachment_block, images, _, long_files = await agent_attachments.build(
+            db, gate.attachments, storage_root=get_storage_root(), earlier_chat=earlier_chat)
+        compact = (settings.CONTEXT_COMPACTION_ENABLED
+                   and not gate.exam_mode and not attached_docs)
+        loaded, earlier_citations, _ = await runs.load_context(
+            scope, limit=HISTORY_MESSAGES, max_tokens=_history_budget(context_limit, limits),
+            exclude_ids=gate.replaced, compact=compact)
+        allow_ask = not await runs.last_answer_asked(scope.session_id, exclude_ids=gate.replaced)
+    except DocumentNotFound:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, 'source_unavailable') from None
+
+    teaching_rules = rule_service.teaching_rules_text(rule_texts)
+    if exam_files:
+        teaching_rules += (
+            '\n\n[EXAM MODE]\nThe class is in exam mode: only the course files the '
+            'teacher allowed for the exam are available. Use only these.'
+        )
+
+    embedder = _make_embed_fn(llm_config)
+
+    async def embed_query(query: str):
+        return (await embedder([query]))[0]
+
+    is_student_live = (user.role == UserRole.student
+                       and not gate.exam_mode and not gate.session.is_test)
+    memory_on = bool(user.memory_enabled and is_student_live)
+    about = agent_memory.about_context(user.about_me) if is_student_live else ''
+
+    vlm = Endpoint(llm_config['vlm_base_url'], llm_config['vlm_api_key'], llm_config['vlm_model'])
+    vision = (ResearchVision(vlm, timeout=llm_config['research_limits'].call_seconds)
+              if vlm.model and vlm.base_url else None)
+
+    return _ResearchContext(
+        user_id=user.id, lab_id=gate.lab_id, class_id=gate.class_id,
+        request_id=str(body.client_request_id or uuid.uuid4()),
+        scope=scope, snapshot={str(k): str(v) for k, v in scope.snapshot_revisions.items()},
+        exam_mode=gate.exam_mode, exam_no_files=exam_no_files,
+        deep=deep, web=web, run_code=run_code, compact=compact,
+        memory_on=memory_on, about=about, allow_ask=allow_ask,
+        attachments=gate.attachments, version=gate.version,
+        loaded=loaded, earlier_citations=earlier_citations,
+        attachment_block=attachment_block, images=images, long_files=long_files,
+        teaching_rules=teaching_rules, llm_config=llm_config,
+        agent=agent, vlm=vlm, vision=vision, context_limit=context_limit,
+        limits=limits, embedder=embedder, embed_query=embed_query,
+        research_factory=research_factory,
+    )
+
+
+async def _prepare_stream_context(ctx: _ResearchContext, question: str) -> tuple[list[dict], str]:
+    """Run compaction and student memory recall inside the SSE stream (covered by keep-alives)."""
+    history = ctx.loaded
+    if ctx.compact:
+        history, _ = await agent_compaction.apply(
+            ctx.research_factory, ctx.loaded,
+            ResearchModel(ctx.agent) if ctx.loaded.dropped else None, ctx.snapshot)
+    notes_block = ''
+    if ctx.memory_on:
+        try:
+            async with ctx.research_factory() as notes_db:
+                notes = await memory_service.for_recall(notes_db, ctx.user_id, ctx.class_id)
+            vector = None
+            if not agent_memory.all_fit(notes):
+                vector = await ctx.embed_query(agent_memory.recall_query(history, question))
+            notes_block = agent_memory.memory_context(notes, vector)
+        except Exception as exc:  # A question never fails because of memory notes.
+            logger.warning('Memory recall failed (%s)', type(exc).__name__)
+    return history, '\n\n'.join(b for b in (ctx.about, notes_block) if b)
+
+
+def _make_code_tools(ctx: _ResearchContext, queue: asyncio.Queue) -> agent_code.CodeTools | None:
+    """Build the Python execution tool (server Pyodide or browser fallback), if enabled."""
+    if not ctx.run_code:
+        return None
+
+    async def save_code_image(data: bytes, n: int) -> str | None:
+        try:
+            async with ctx.research_factory() as file_db:
+                row = await chat_file_service.save(
+                    file_db, root=get_storage_root(), user_id=ctx.user_id,
+                    lab_id=ctx.lab_id, filename=f'python-{n}.png', data=data)
+                row.session_id = ctx.scope.session_id
+                await file_db.commit()
+                return str(row.id)
+        except Exception as exc:
+            logger.warning('Code output image not saved (%s)', type(exc).__name__)
+            return None
+
+    def on_code_event(event: dict) -> None:
+        queue.put_nowait(('code_output' if 'output' in event else 'code', event))
+
+    server = agent_code.ServerPython(settings.PYTHON_RUNNER_URL) if settings.PYTHON_RUNNER_URL else None
+    return agent_code.CodeTools(
+        ctx.user_id, on_code_event, server=server,
+        save_image=save_code_image, max_calls=ctx.limits.code_calls,
+    )
+
+
+async def _emit_post_answer_events(
+    ctx: _ResearchContext, question: str, safe_history: list[dict], result: dict,
+):
+    """Best-effort post-answer work: first-turn title, background memory review, follow-ups.
+
+    Failures here are logged and swallowed so a delivered answer never turns into an error.
+    """
+    title_model = ResearchModel(ctx.agent)
+    try:
+        title = await title_first_exchange(
+            ctx.research_factory, ctx.scope.session_id, title_model, question, result['answer'])
+    except Exception:
+        logger.exception('Session title failed')
+        title = None
+    if title:
+        yield _sse('title', {'session_id': str(ctx.scope.session_id), 'title': title})
+
+    exchange = [*safe_history, {'role': 'user', 'content': question},
+                {'role': 'assistant', 'content': result['answer']}]
+
+    if ctx.memory_on and result.get('answer'):
+        turns = 1 + sum(1 for m in safe_history if m['role'] == 'user')
+        if agent_memory.due(turns):
+            review = asyncio.create_task(agent_memory.review(
+                ctx.research_factory, user_id=ctx.user_id, class_id=ctx.class_id,
+                session_id=ctx.scope.session_id, model=title_model,
+                embed=ctx.embedder, messages=exchange))
+            _memory_reviews.add(review)
+            review.add_done_callback(_memory_reviews.discard)
+
+    if not ctx.exam_mode and not result.get('clarification') and result.get('message_id'):
+        suggestions = None
+        try:
+            suggestions = await agent_follow_ups.generate(
+                title_model, exchange, teaching_rules=ctx.teaching_rules)
+            if suggestions:
+                async with ctx.research_factory() as fdb:
+                    await fdb.execute(
+                        update(Message)
+                        .where(Message.id == uuid.UUID(str(result['message_id'])))
+                        .values(follow_ups=suggestions))
+                    await fdb.commit()
+        except Exception:
+            logger.exception('Follow-up suggestions failed')
+            suggestions = None
+        if suggestions:
+            yield _sse('follow_ups', {
+                'message_id': str(result['message_id']), 'follow_ups': suggestions,
+            }, ensure_ascii=False)
+
+
+async def _stream_research_events(request: Request, ctx: _ResearchContext, question: str):
+    """Drive preparation, persisted research execution, keep-alives, and post-answer SSE events."""
+    queue: asyncio.Queue = asyncio.Queue()
+
+    def on_phase(name: str) -> None:
+        if name in _STREAMED_PHASES:
+            queue.put_nowait(name)
+
+    def on_draft(text: str | None) -> None:
+        queue.put_nowait(('draft', text))
+
+    def on_step(item: dict) -> None:
+        queue.put_nowait(('step', item))
+
+    def on_started(question_id: str) -> None:
+        queue.put_nowait(('question', {'user_message_id': question_id}))
+
+    yield _sse('status', {'phase': 'thinking', 'exam_mode': ctx.exam_mode})
+
+    # 1. Context preparation (compaction + memory recall) with keep-alives.
+    preparing = asyncio.create_task(_prepare_stream_context(ctx, question))
+    try:
+        while not preparing.done():
+            done, _ = await asyncio.wait({preparing}, timeout=KEEPALIVE_SECONDS)
+            if not done:
+                if await request.is_disconnected():
+                    return
+                yield ": keep-alive\n\n"
+        safe_history, memory_block = preparing.result()
+    except Exception:
+        logger.exception('Research request failed')
+        yield _sse('error', {'detail': 'Research failed'})
+        return
+    finally:
+        if not preparing.done():
+            preparing.cancel()
+
+    # 2. Launch the persisted research run and stream progress frames until completion.
+    task = asyncio.create_task(run_persisted_research(
+        scope=ctx.scope, question=question, client_request_id=ctx.request_id,
+        attachments=ctx.attachments, version=ctx.version,
+        model=ResearchModel(ctx.agent), model_name=ctx.agent.model,
+        token_alpha=float(ctx.llm_config['token_alpha']),
+        token_beta=float(ctx.llm_config['token_beta']),
+        history=safe_history, earlier_citations=ctx.earlier_citations,
+        teaching_rules=ctx.teaching_rules, research_note=DEEP_NOTE if ctx.deep else '',
+        memory_context=memory_block, attachment_context=ctx.attachment_block, images=ctx.images,
+        web_tools=WebTools(settings.WEB_SEARCH_URL) if ctx.web else None,
+        code_tools=_make_code_tools(ctx, queue),
+        file_tools=FileTools(ctx.long_files) if ctx.long_files else None,
+        embed_fn=ctx.embed_query, rerank_fn=_make_rerank_fn(ctx.llm_config),
+        embed_model=ctx.llm_config['embedding_model'],
+        rerank_model=ctx.llm_config['rerank_model'],
+        on_phase=on_phase, on_step=on_step, on_started=on_started, on_draft=on_draft,
+        vision_fn=ctx.vision, vision_model=ctx.vlm.model, limits=ctx.limits,
+        language_model=language_model(ctx.agent), context_tokens=ctx.context_limit,
+        allow_ask=ctx.allow_ask, exam_no_files=ctx.exam_no_files,
+        session_factory=ctx.research_factory,
+    ))
+    current_run = _running.get(ctx.scope.session_id)
+    if current_run is None or current_run.done():
+        _running[ctx.scope.session_id] = task
+
+    last_sent = time.monotonic()
+    try:
+        while not task.done():
+            if await request.is_disconnected():
+                return  # finally cancels the run
+            try:
+                items = [await asyncio.wait_for(queue.get(), timeout=0.5)]
+                while not queue.empty():
+                    items.append(queue.get_nowait())
+                for frame in _research_frames(items):
+                    yield frame
+                last_sent = time.monotonic()
+            except asyncio.TimeoutError:
+                if time.monotonic() - last_sent >= KEEPALIVE_SECONDS:
+                    yield ": keep-alive\n\n"
+                    last_sent = time.monotonic()
+
+        if task.cancelled():
+            yield _sse('error', {'detail': 'The answer was stopped', 'code': 'stopped'})
+            return
+
+        result = await task
+        if result['status'] != 'finished':
+            yield _sse('error', {'detail': 'Research did not finish'})
+            return
+
+        # 3. Emit the persisted answer, citations, completion metadata, and post-answer events.
+        yield _sse(None, result['answer'])
+        if result.get('clarification'):
+            yield _sse('clarification', result['clarification'])
+        yield _sse('citations', result['citations'])
+        yield _sse('done', {
+            'message_id': result['message_id'],
+            'user_message_id': result.get('user_message_id'),
+            'course_use': result.get('course_use'),
+            'web_sources': result.get('web_sources'),
+            'code_runs': result.get('code_runs'),
+            'shown_pages': result.get('shown_pages'),
+        }, ensure_ascii=False)
+
+        async for frame in _emit_post_answer_events(ctx, question, safe_history, result):
+            yield frame
+    except RunConflict as exc:
+        is_replaced = str(exc) == 'version_conflict'
+        detail = ('This question was already replaced by a newer version' if is_replaced
+                  else 'Another research request is already running')
+        yield _sse('error', {'detail': detail, 'code': 'replaced' if is_replaced else 'busy'})
+    except ResearchQuotaExceeded:
+        yield _sse('error', {'detail': 'Daily token quota exceeded'})
+    except Exception:
+        logger.exception('Research request failed')
+        yield _sse('error', {'detail': 'Research failed'})
+    finally:
+        if _running.get(ctx.scope.session_id) is task:
+            del _running[ctx.scope.session_id]
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
 
 
 @router.post("/stream")
@@ -148,415 +627,16 @@ async def chat_stream(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
-    """
-    The answer of the research agent, as server-sent events.
-    """
-    # ---------------------------------------------------------
-    # STEP 1: Gate checks
-    # ---------------------------------------------------------
-    # Verify session ownership
-    result = await db.execute(
-        select(Session).where(
-            Session.id == body.session_id,
-            Session.user_id == current_user.id,
-            Session.is_deleted.is_(False),
-            # During an exam, a conversation from before it cannot go on.
-            visible_in_exam(),
-        )
-    )
-    session = result.scalar_one_or_none()
-    if session is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Session not found",
-        )
-
-    # Resolve lab → class for rule injection and membership check
-    class_id = None
-    lab_id = session.lab_id
-    attachments: list[dict] = []
-
-    if lab_id:
-        # The lab must exist, be active, and not be soft-deleted. A locked
-        # or deleted lab is read-only and must reject chat.
-        lab_result = await db.execute(
-            select(Lab).where(
-                Lab.id == lab_id,
-                Lab.is_active.is_(True),
-                Lab.is_deleted.is_(False),
-            )
-        )
-        lab = lab_result.scalar_one_or_none()
-        if lab is None:
-            await _refuse(db, current_user, lab_id, 'lab_locked', status.HTTP_403_FORBIDDEN,
-                          "This lab is locked or no longer available")
-        class_id = lab.class_id
-
-        # The owning teacher's test-drive session bypasses the student
-        # membership check (they aren't enrolled in their own class).
-        is_owner_test_drive = False
-        if session.is_test:
-            owner_id = (await db.execute(
-                select(Class.teacher_id).where(Class.id == class_id)
-            )).scalar_one_or_none()
-            is_owner_test_drive = owner_id == current_user.id
-
-        if not is_owner_test_drive:
-            # Verify student membership in the class
-            membership = await db.execute(
-                select(ClassStudent).where(
-                    ClassStudent.class_id == class_id,
-                    ClassStudent.student_id == current_user.id,
-                )
-            )
-            if membership.scalar_one_or_none() is None:
-                await _refuse(db, current_user, lab_id, 'not_member', status.HTTP_403_FORBIDDEN,
-                              "You are not a member of the class that owns this lab")
-
-        # Effective features of this lab (class switches, lab overrides, exam mode).
-        class_features, class_exam = (await db.execute(
-            select(Class.features, Class.exam_mode).where(Class.id == class_id))).one()
-        allowed = feature_service.effective(class_features, lab.feature_overrides,
-                                            exam_mode=bool(class_exam))
-        # The tools turned on for this question must be allowed in this lab,
-        # and so must what it attaches (chat_file_service.resolve_attachments).
-        if body.tools or body.attachments:
-            if not all(allowed[tool] for tool in body.tools):
-                await _refuse(db, current_user, lab_id, 'feature_off', status.HTTP_403_FORBIDDEN,
-                              'feature_off')
-            try:
-                attachments = await chat_file_service.resolve_attachments(
-                    db, body.attachments, user_id=current_user.id, session_id=session.id,
-                    lab_id=lab_id, class_id=class_id, exam_mode=bool(class_exam), allowed=allowed)
-            except chat_file_service.AttachmentError as exc:
-                await _refuse(db, current_user, lab_id, exc.code, exc.status, exc.code)
-
-    # A new version of the latest question replaces it and everything after it
-    # (its answer); those messages stay for the audit (research_runs.begin_run).
-    version = None
-    replaced: list[uuid.UUID] = []
-    if body.version_of is not None:
-        target = await db.get(Message, body.version_of)
-        if (target is None or target.session_id != session.id or target.sender != SenderType.user
-                or target.superseded_at is not None):
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "message_not_found")
-        later_question = await db.scalar(select(Message.id).where(
-            Message.session_id == session.id, Message.sender == SenderType.user,
-            Message.superseded_at.is_(None), Message.created_at > target.created_at).limit(1))
-        if later_question is not None:
-            raise HTTPException(status.HTTP_409_CONFLICT, "not_latest_question")
-        replaced = list((await db.scalars(select(Message.id).where(
-            Message.session_id == session.id, Message.superseded_at.is_(None),
-            Message.created_at >= target.created_at))).all())
-        version = (target.version_of or target.id, replaced)
-
-    # The quota is checked here only: a question that starts always finishes,
-    # even when it goes over; the next one is refused (quota_service).
-    blocked = (await quota_service.usage(db, current_user)).blocked
-    if blocked:
-        await _refuse(db, current_user, lab_id, f'{blocked}_quota', status.HTTP_429_TOO_MANY_REQUESTS,
-                      f'{blocked}_quota_reached')
-
-    # ---------------------------------------------------------
-    # STEP 2: the research agent (agent/runner.py) answers
-    # ---------------------------------------------------------
+    """Stream the research agent's answer as server-sent events."""
+    gate = await _authorize_chat_request(db, current_user, body)
     llm_config = await _get_llm_config(db)
-
-    rule_texts = await rule_service.get_active_rule_texts(db, class_id, lab_id, current_user.id)
-
-    # The research agent answers every chat.
-    if 'web' in body.tools and not settings.WEB_SEARCH_URL:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "web_search_not_configured")
-    if lab_id is None:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "session_without_lab")
-    # All source scope and focus IDs are resolved from the authenticated
-    # session. The model never supplies a URL or a revision map.
-    # A class in exam mode searches only the files allowed in the exam; with
-    # none, the agent has no tools at all (runner EXAM_NO_FILES_TURN).
-    exam_mode = bool(await db.scalar(select(Class.exam_mode).where(Class.id == class_id)))
-    # The research model is the AGENT_* endpoint (default: the main LLM);
-    # view_image uses the VLM_* endpoint and is off when no VLM_MODEL is set.
-    agent = llm_config.get('agent_endpoint') or Endpoint(
-        llm_config['agent_base_url'], llm_config['agent_api_key'], llm_config['agent_model'])
-    if not agent.model or not agent.base_url:
-        raise HTTPException(503, 'agent_model_not_configured')
-    # The history may use a share of the model's context (agent/context/history.py).
-    context = await context_tokens(agent.base_url, agent.model, agent.api_key)
-    limits = llm_config['research_limits']
-    try:
-        scope = await create_scope(db, user_id=current_user.id,
-                                   session_id=body.session_id, exam_only=exam_mode)
-        exam_files = exam_mode and bool(scope.snapshot_revisions)
-        exam_no_files = exam_mode and not exam_files
-        # The tools below are off in exam mode: the gate above has refused them
-        # (feature_service), so these switches never meet exam_no_files.
-        # Deep research: the research loop with more room (research_service.deep_limits).
-        deep = 'deep' in body.tools
-        if deep:
-            limits = deep_limits(limits)
-        # Web search: the research loop gets search_web and fetch_url (agent/tools/web.py).
-        web = 'web' in body.tools
-        # Server Python sandbox (execute_code) is controlled by the teacher's `server_code`
-        # switch (auto-on when allowed and not in exam mode); the student's `code` switch
-        # only controls running Python in their own browser (or fallback execute_code when
-        # no server runner is configured).
-        run_code = allowed['server_code'] if settings.PYTHON_RUNNER_URL else ('code' in body.tools)
-        # Attachments (agent/context/attachments.py): an attached course file limits
-        # this question's course search to it.
-        full_scope = scope
-        if attachments:
-            attached_docs = {a['id'] for a in attachments if a['kind'] == 'document'}
-            if attached_docs:
-                scope = replace(scope, snapshot_revisions=MappingProxyType({
-                    d: r for d, r in scope.snapshot_revisions.items() if str(d) in attached_docs}))
-        research_factory = async_sessionmaker(db.bind, expire_on_commit=False)
-        runs = ResearchRuns(research_factory)
-
-        async def earlier_chat(session_id):
-            # An attached chat of this lab: its safe history, as for this chat.
-            history, _, _ = await runs.load_context(replace(full_scope, session_id=session_id),
-                                                    limit=HISTORY_MESSAGES)
-            return history
-        attachment_block, images, _, long_files = await agent_attachments.build(
-            db, attachments, storage_root=get_storage_root(),
-            earlier_chat=earlier_chat)
-        # Only what fits the history limit is sent, with the citations of
-        # those answers only.
-        # Past the limit, a summary of the older part goes in front of the
-        # history (agent/context/compaction.py). None in exam mode, nor when an attached
-        # course file narrows the course files (the summary belongs to all of them).
-        narrowed = any(a['kind'] == 'document' for a in attachments or ())
-        compact = settings.CONTEXT_COMPACTION_ENABLED and not exam_mode and not narrowed
-        # The summary itself is written inside the stream (prepare below): it is
-        # a model call, and the stream's keep-alives must cover it.
-        loaded, earlier_citations, _ = await runs.load_context(
-            scope, limit=HISTORY_MESSAGES, max_tokens=_history_budget(context, limits),
-            exclude_ids=replaced, compact=compact)
-        # Right after a question back the model must answer, not ask again.
-        allow_ask = not await runs.last_answer_asked(scope.session_id, exclude_ids=replaced)
-    except DocumentNotFound:
-        raise HTTPException(404, 'source_unavailable') from None
-    teaching_rules = rule_service.teaching_rules_text(rule_texts)
-    if exam_files:
-        teaching_rules += ('\n\n[EXAM MODE]\nThe class is in exam mode: only the course files the '
-                           'teacher allowed for the exam are available. Use only these.')
-    embedder = _make_embed_fn(llm_config)
-    async def embed_query(query: str):
-        return (await embedder([query]))[0]
-    # The student's notes of this class (agent/context/memory.py): never in exam mode,
-    # in a test drive, or when the student turned memory off.
-    memory_on = (current_user.memory_enabled and current_user.role == UserRole.student
-                 and not exam_mode and not session.is_test)
-    # "About me" (the student's settings): with the notes, under the same
-    # conditions except the memory switch, which is about the notes only.
-    about = (agent_memory.about_context(current_user.about_me)
-             if (current_user.role == UserRole.student and not exam_mode and not session.is_test)
-             else '')
-    user_id = current_user.id
-    snapshot = {str(k): str(v) for k, v in scope.snapshot_revisions.items()}
-
-    async def prepare() -> tuple[list[dict], str]:
-        """The history to send (with the summary of its older part) and the
-        student's notes. Both may call a model, so they run inside the stream."""
-        history = loaded
-        if compact:
-            history, _ = await agent_compaction.apply(
-                research_factory, loaded, ResearchModel(agent) if loaded.dropped else None, snapshot)
-        notes_block = ''
-        if memory_on:
-            try:
-                async with research_factory() as notes_db:
-                    notes = await memory_service.for_recall(notes_db, user_id, class_id)
-                vector = None
-                if not agent_memory.all_fit(notes):
-                    vector = await embed_query(agent_memory.recall_query(history, body.message))
-                notes_block = agent_memory.memory_context(notes, vector)
-            except Exception as exc:              # a question never fails for its notes
-                logger.warning('Memory recall failed (%s)', type(exc).__name__)
-        return history, '\n\n'.join(b for b in (about, notes_block) if b)
-    vlm = Endpoint(llm_config['vlm_base_url'],
-                   llm_config['vlm_api_key'], llm_config['vlm_model'])
-    vision = (ResearchVision(vlm, timeout=llm_config['research_limits'].call_seconds)
-              if vlm.model and vlm.base_url else None)
-    request_id = str(body.client_request_id or uuid.uuid4())
-    title_model = ResearchModel(agent)
-
-    async def research_events():
-        queue = asyncio.Queue()
-        def phase(name):
-            if name in {'finding', 'reading', 'checking_image', 'checking_sources', 'searching_web',
-                        'running_code'}:
-                queue.put_nowait(name)
-
-        def draft(text):
-            # None withdraws the draft shown so far.
-            queue.put_nowait(('draft', text))
-
-        def tasks(items):
-            queue.put_nowait(('tasks', items))
-
-        def step(item):
-            queue.put_nowait(('step', item))
-
-        def started(question_id):
-            queue.put_nowait(('question', {'user_message_id': question_id}))
-
-        async def save_code_image(data: bytes, n: int) -> str | None:
-            # An image a Python run printed: a chat file of this conversation.
-            try:
-                async with research_factory() as file_db:
-                    row = await chat_file_service.save(
-                        file_db, root=get_storage_root(), user_id=current_user.id, lab_id=lab_id,
-                        filename=f'python-{n}.png', data=data)
-                    row.session_id = scope.session_id
-                    await file_db.commit()
-                    return str(row.id)
-            except Exception as exc:
-                logger.warning('Code output image not saved (%s)', type(exc).__name__)
-                return None
-        def code_event(event):
-            queue.put_nowait(('code_output' if 'output' in event else 'code', event))
-        code_tools = (agent_code.CodeTools(current_user.id, code_event,
-                                           server=(agent_code.ServerPython(settings.PYTHON_RUNNER_URL)
-                                                   if settings.PYTHON_RUNNER_URL else None),
-                                           save_image=save_code_image,
-                                           max_calls=limits.code_calls) if run_code else None)
-        yield f"event: status\ndata: {json.dumps({'phase': 'thinking', 'exam_mode': exam_mode})}\n\n"
-        preparing = asyncio.create_task(prepare())
-        try:
-            while not preparing.done():
-                done, _ = await asyncio.wait({preparing}, timeout=KEEPALIVE_SECONDS)
-                if not done:
-                    if await request.is_disconnected():
-                        return
-                    yield ": keep-alive\n\n"
-            safe_history, memory_block = preparing.result()
-        except Exception:
-            logger.exception('Research request failed')
-            yield f"event: error\ndata: {json.dumps({'detail': 'Research failed'})}\n\n"
-            return
-        finally:
-            if not preparing.done():
-                preparing.cancel()
-        task = asyncio.create_task(run_persisted_research(
-            scope=scope, question=body.message, client_request_id=request_id,
-            attachments=attachments, version=version, model=ResearchModel(agent), model_name=agent.model,
-            token_alpha=float(llm_config['token_alpha']),
-            token_beta=float(llm_config['token_beta']),
-            history=safe_history, earlier_citations=earlier_citations,
-            teaching_rules=teaching_rules, research_note=DEEP_NOTE if deep else '',
-            memory_context=memory_block, attachment_context=attachment_block, images=images,
-            web_tools=WebTools(settings.WEB_SEARCH_URL) if web else None, code_tools=code_tools,
-            file_tools=FileTools(long_files) if long_files else None,
-            embed_fn=embed_query,
-            rerank_fn=_make_rerank_fn(llm_config),
-            embed_model=llm_config['embedding_model'],
-            rerank_model=llm_config['rerank_model'], on_phase=phase, on_tasks=tasks, on_step=step, on_started=started,
-            vision_fn=vision, vision_model=vlm.model, limits=limits,
-            language_model=language_model(agent), context_tokens=context,
-            on_draft=draft, allow_ask=allow_ask,
-            exam_no_files=exam_no_files, session_factory=research_factory))
-        # A second request while one is answering is refused (RunConflict below):
-        # it must not take the place of the answer being written.
-        current_run = _running.get(scope.session_id)
-        if current_run is None or current_run.done():
-            _running[scope.session_id] = task
-        last_sent = time.monotonic()
-        try:
-            while not task.done():
-                if await request.is_disconnected():
-                    return  # finally cancels the run
-                try:
-                    items = [await asyncio.wait_for(queue.get(), timeout=0.5)]
-                    while not queue.empty():
-                        items.append(queue.get_nowait())
-                    for frame in _research_frames(items):
-                        yield frame
-                    last_sent = time.monotonic()
-                except asyncio.TimeoutError:
-                    # A model call can be silent for minutes; an SSE comment
-                    # keeps proxies from closing the stream. Clients ignore it.
-                    if time.monotonic() - last_sent >= KEEPALIVE_SECONDS:
-                        yield ": keep-alive\n\n"
-                        last_sent = time.monotonic()
-            if task.cancelled():
-                # Stopped from another window of this conversation.
-                yield f"event: error\ndata: {json.dumps({'detail': 'The answer was stopped', 'code': 'stopped'})}\n\n"
-                return
-            result = await task
-            if result['status'] != 'finished':
-                yield f"event: error\ndata: {json.dumps({'detail': 'Research did not finish'})}\n\n"
-                return
-            # Commit and reload are complete before any answer bytes leave.
-            yield f"data: {json.dumps(result['answer'])}\n\n"
-            if result.get('clarification'):
-                yield f"event: clarification\ndata: {json.dumps(result['clarification'])}\n\n"
-            yield f"event: citations\ndata: {json.dumps(result['citations'])}\n\n"
-            # The question's id too: the page shows it under a temporary id.
-            yield f"event: done\ndata: {json.dumps({'message_id': result['message_id'], 'user_message_id': result.get('user_message_id'), 'course_use': result.get('course_use'), 'web_sources': result.get('web_sources'), 'code_runs': result.get('code_runs'), 'shown_pages': result.get('shown_pages')}, ensure_ascii=False)}\n\n"
-            # After the answer is final: a new conversation gets its title.
-            # A failure here must not turn a delivered answer into an error.
-            try:
-                title = await title_first_exchange(research_factory, scope.session_id, title_model,
-                                                   body.message, result['answer'])
-            except Exception:
-                logger.exception('Session title failed')
-                title = None
-            if title:
-                yield f"event: title\ndata: {json.dumps({'session_id': str(scope.session_id), 'title': title})}\n\n"
-            if memory_on and result.get('answer'):
-                turns = 1 + sum(1 for m in safe_history if m['role'] == 'user')
-                if agent_memory.due(turns):
-                    review = asyncio.create_task(agent_memory.review(
-                        research_factory, user_id=current_user.id, class_id=class_id,
-                        session_id=scope.session_id, model=title_model, embed=embedder,
-                        messages=[*safe_history, {'role': 'user', 'content': body.message},
-                                  {'role': 'assistant', 'content': result['answer']}]))
-                    _memory_reviews.add(review)
-                    review.add_done_callback(_memory_reviews.discard)
-            # Suggested next questions (agent/follow_ups.py): the last thing sent.
-            # Like the title, a failure here must not follow a delivered answer.
-            suggestions = None
-            if not exam_mode and not result.get('clarification') and result.get('message_id'):
-                try:
-                    suggestions = await agent_follow_ups.generate(
-                        title_model, [*safe_history, {'role': 'user', 'content': body.message},
-                                      {'role': 'assistant', 'content': result['answer']}],
-                        teaching_rules=teaching_rules)
-                    if suggestions:
-                        async with research_factory() as fdb:
-                            await fdb.execute(update(Message).where(Message.id == uuid.UUID(str(result['message_id'])))
-                                              .values(follow_ups=suggestions))
-                            await fdb.commit()
-                except Exception:
-                    logger.exception('Follow-up suggestions failed')
-                    suggestions = None
-            if suggestions:
-                yield (f"event: follow_ups\ndata: {json.dumps({'message_id': str(result['message_id']), 'follow_ups': suggestions}, ensure_ascii=False)}\n\n")
-        except RunConflict as exc:
-            # code: the page explains it in the student's language (busy: an
-            # answer is being written in another window; nothing was saved).
-            replaced = str(exc) == 'version_conflict'
-            detail = ('This question was already replaced by a newer version' if replaced
-                      else 'Another research request is already running')
-            yield f"event: error\ndata: {json.dumps({'detail': detail, 'code': 'replaced' if replaced else 'busy'})}\n\n"
-        except ResearchQuotaExceeded:
-            yield f"event: error\ndata: {json.dumps({'detail': 'Daily token quota exceeded'})}\n\n"
-        except Exception:
-            logger.exception('Research request failed')
-            yield f"event: error\ndata: {json.dumps({'detail': 'Research failed'})}\n\n"
-        finally:
-            if _running.get(scope.session_id) is task:
-                del _running[scope.session_id]
-            if not task.done():
-                task.cancel()
-                try:
-                    await task
-                except (asyncio.CancelledError, Exception):
-                    pass
-    return StreamingResponse(research_events(), media_type='text/event-stream',
-                             headers={'Cache-Control': 'no-store',
-                                      'X-Accel-Buffering': 'no'})
+    agent = _resolve_agent_endpoint(llm_config)
+    ctx = await _build_research_context(db, current_user, body, gate, llm_config, agent)
+    return StreamingResponse(
+        _stream_research_events(request, ctx, body.message),
+        media_type='text/event-stream',
+        headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'},
+    )
 
 
 async def _own_session(db: AsyncSession, session_id: uuid.UUID, user: User) -> Session:

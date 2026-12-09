@@ -22,7 +22,7 @@ def test_a_tool_call_is_described_in_a_few_fields():
     assert step_of('execute_code', '{}', '{"status": "success", "stdout": "1", "stderr": ""}') == \
         {'tool': 'execute_code', 'ok': True}
     assert step_of('execute_code', '{}', '{"error": "timeout"}')['ok'] is False
-    assert step_of('create_tasks', '{}', 'ok') is None
+    assert step_of('unknown_tool', '{}', 'ok') is None
     # A refused read is not shown; the page list of open names its file.
     assert step_of('read', 'not json', 'error: invalid_arguments') is None
     assert step_of('open', '{"document": "d5"}', 'error: research_budget_exhausted') is None

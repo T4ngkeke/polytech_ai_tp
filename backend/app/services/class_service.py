@@ -141,16 +141,6 @@ async def transfer_class(db: AsyncSession, cls: Class, new_teacher_id: uuid.UUID
 # ---------------------------------------------------------------------------
 
 
-async def list_students_in_class(db: AsyncSession, class_id: uuid.UUID) -> list[User]:
-    """List all non-deleted students enrolled in a class."""
-    result = await db.execute(
-        select(User)
-        .join(ClassStudent, ClassStudent.student_id == User.id)
-        .where(ClassStudent.class_id == class_id, User.is_deleted.is_(False))
-    )
-    return list(result.scalars().all())
-
-
 async def kick_student(
     db: AsyncSession, class_id: uuid.UUID, student_id: uuid.UUID
 ) -> None:

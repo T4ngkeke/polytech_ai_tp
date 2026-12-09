@@ -50,12 +50,6 @@ class CitationOpenedRequest(BaseModel):
     page_no: int | None = Field(default=None, ge=1)
 
 
-class RuleLevel(str, Enum):
-    class_ = "class"
-    lab = "lab"
-    student = "student"
-
-
 # ---------------------------------------------------------------------------
 # Auth
 # ---------------------------------------------------------------------------
@@ -450,23 +444,6 @@ class AdminDocumentResponse(BaseModel):
     latest_revision: dict | None = None
 
 
-class ChunkResponse(BaseModel):
-    """One indexed chunk — the 'is it well processed?' inspector surface."""
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    chunk_index: int
-    page_no: int | None
-    section: str | None
-    content: str
-    context: str | None
-
-
-class ChunkUpdateRequest(BaseModel):
-    """Teacher correction of a chunk's text (triggers re-embed + re-index)."""
-    content: str = Field(..., min_length=1)
-
-
 class TestSessionResponse(BaseModel):
     """The id of a freshly created teacher test-drive session."""
     session_id: uuid.UUID
@@ -569,16 +546,6 @@ class SkillPresetResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # UsageStat
 # ---------------------------------------------------------------------------
-
-
-class UsageStatResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    user_id: uuid.UUID
-    date: date
-    tokens_used: int
-    request_count: int
 
 
 # ---------------------------------------------------------------------------
@@ -782,13 +749,6 @@ class SessionUpdateRequest(BaseModel):
     pinned: bool | None = None
 
 
-class StudentUsageResponse(BaseModel):
-    """Today's token usage for the student."""
-    used: int
-    limit: int
-    date: date
-
-
 # ---------------------------------------------------------------------------
 # Teacher: Invite Code Reset
 # ---------------------------------------------------------------------------
@@ -796,22 +756,3 @@ class StudentUsageResponse(BaseModel):
 
 class InviteCodeResponse(BaseModel):
     invite_code: str
-
-
-class DocumentReviewResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: uuid.UUID
-    page_no: int
-    bbox: list[float]
-    reason: str
-    candidate_content: str | None
-    status: Literal['pending','confirmed','ignored']
-    revision: int
-    final_content: str | None
-
-
-class DocumentReviewRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    revision: int = Field(ge=1)
-    status: Literal['confirmed','ignored']
-    content: str | None = Field(default=None,max_length=20000)
