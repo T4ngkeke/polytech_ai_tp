@@ -749,9 +749,6 @@ class Message(Base):
     )
     # [M4-E] An answer that is a question back (ask_student): {question, options}.
     clarification: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    # History only, no longer written (2026-12-01): the answer mode of an answer
-    # from the time of the three modes, direct, search or research; NULL after.
-    answer_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # What the student attached to this question: [{kind, id, name}], kind
     # 'file' (chat_files), 'document' (a course file) or 'session' (an earlier chat).
     attachments: Mapped[list | None] = mapped_column(JSON, nullable=True)
@@ -766,8 +763,6 @@ class Message(Base):
     # (it searched but cites nothing), 'none' (it did not search). None for a
     # question back and for older answers. The page labels the last two.
     course_use: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    # The task checklist the model kept while answering: [{id, content, status}].
-    tasks: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # The web sources an answer cites ([W#]): [{id, url, title}].
     web_sources: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # The Python runs in the student's browser while answering:

@@ -289,7 +289,7 @@ class ResearchRuns:
                     completion_tokens=completion_tokens,
                     total_tokens=prompt_tokens + completion_tokens,
                     billed_tokens=billed_tokens, clarification=result.clarification,
-                    course_use=course_use(result), tasks=result.tasks,
+                    course_use=course_use(result),
                     web_sources=result.web_sources, code_runs=result.code_runs,
                     shown_pages=result.shown_pages)
                 db.add(assistant)
@@ -327,7 +327,6 @@ class ResearchRuns:
                     'answer': answer.content if answer else None, 'citations': citations,
                     'clarification': answer.clarification if answer else None,
                     'course_use': answer.course_use if answer else None,
-                    'tasks': answer.tasks if answer else None,
                     'web_sources': answer.web_sources if answer else None,
                     'code_runs': answer.code_runs if answer else None,
                     'shown_pages': answer.shown_pages if answer else None}

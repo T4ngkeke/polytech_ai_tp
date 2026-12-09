@@ -613,8 +613,6 @@ class MessageResponse(BaseModel):
     superseded_at: datetime | None = None
     # An answer's use of the course: cited, not_found, none (None: a question back, or older).
     course_use: str | None = None
-    # The model's task checklist for this answer: [{id, content, status}].
-    tasks: list[dict] | None = None
     # The web sources the answer cites ([W#]): [{id, url, title}].
     web_sources: list[dict] | None = None
     # The Python runs in the student's browser: [{id, code, stdout, stderr, result, images, status}].

@@ -106,7 +106,6 @@ export default function useChat({ getSessionId, tools = [], onDone, onTitle, onS
           switch (action.type) {
             case 'status':
             case 'step':
-            case 'tasks':
             case 'draft':
             case 'draft_reset':
             case 'token':

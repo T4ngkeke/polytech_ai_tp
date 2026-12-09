@@ -77,6 +77,8 @@ M5C_VERSION = 'm5c_exam_mode_since_v1'
 M5C_SQL_PATH = Path(__file__).with_name('ingestion_agent_schema_m5c.sql')
 M5D_VERSION = 'm5d_shown_pages_v1'
 M5D_SQL_PATH = Path(__file__).with_name('ingestion_agent_schema_m5d.sql')
+M5E_VERSION = 'm5e_drop_unused_message_columns_v1'
+M5E_SQL_PATH = Path(__file__).with_name('ingestion_agent_schema_m5e.sql')
 MIGRATIONS = ((VERSION, SQL_PATH), (M2_VERSION, M2_SQL_PATH), (M2C_VERSION, M2C_SQL_PATH),
               (M3A_VERSION, M3A_SQL_PATH), (M3B_VERSION, M3B_SQL_PATH),
               (M4C_VERSION, M4C_SQL_PATH), (M4E_VERSION, M4E_SQL_PATH),
@@ -102,7 +104,8 @@ MIGRATIONS = ((VERSION, SQL_PATH), (M2_VERSION, M2_SQL_PATH), (M2C_VERSION, M2C_
               (M5A_VERSION, M5A_SQL_PATH),
               (M5B_VERSION, M5B_SQL_PATH),
               (M5C_VERSION, M5C_SQL_PATH),
-              (M5D_VERSION, M5D_SQL_PATH))
+              (M5D_VERSION, M5D_SQL_PATH),
+              (M5E_VERSION, M5E_SQL_PATH))
 
 # Run before a version's own statements, only when it is applied. M4-J copies
 # the old `rules` table, which a new database no longer has (its model went on

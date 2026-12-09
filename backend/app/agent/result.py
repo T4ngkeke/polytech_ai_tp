@@ -57,8 +57,6 @@ class ResearchResult:
     usage: list[dict] = field(default_factory=list)
     # A question back to the student (ask_student): {'question', 'options'}.
     clarification: dict | None = None
-    # The task checklist the model kept (tools/tasks.py), if any.
-    tasks: list[dict] | None = None
     # The web sources the answer cites ([W#], tools/web.py): [{id, url, title}].
     web_sources: list[dict] | None = None
     # The Python runs in the student's browser (tools/code.py):

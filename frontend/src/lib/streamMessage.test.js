@@ -23,7 +23,7 @@ test('citations and a question back are kept; other actions change nothing', () 
   assert.equal(applyToMessage(m, { type: 'title', title: 'x' }), m);
 });
 
-test('the process line keeps phases (no repeat), steps, tasks and Python runs', () => {
+test('the process line keeps phases (no repeat), steps and Python runs', () => {
   let m = { id: 'a', sender: 'llm', content: '' };
   m = applyToMessage(m, { type: 'status', phase: 'finding' });
   m = applyToMessage(m, { type: 'status', phase: 'finding' });

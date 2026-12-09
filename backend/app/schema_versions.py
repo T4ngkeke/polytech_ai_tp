@@ -37,5 +37,6 @@ REQUIRED_SCHEMA_VERSIONS = (
     'm5b_drop_unused_tables_v1',
     'm5c_exam_mode_since_v1',
     'm5d_shown_pages_v1',
+    'm5e_drop_unused_message_columns_v1',
 )
 

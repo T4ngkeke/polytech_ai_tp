@@ -3,7 +3,7 @@
  * as the admin model map. Icons use currentColor and follow the theme.
  */
 import {
-  ArrowUp, Bell, BookOpen, Camera, ChevronDown, ChevronLeft, CircleHelp, Code, FileCode, Globe, Image, ListChecks,
+  ArrowUp, Bell, BookOpen, Camera, ChevronDown, ChevronLeft, CircleHelp, Code, FileCode, Globe, Image,
   Microscope, Paperclip, PanelLeft, Pin, PinOff, Play, SquarePen, Sparkles, Telescope, Terminal,
   Activity, Archive, ArrowRightLeft, ArrowUpDown, Bot, Check, ChevronRight, Compass, Copy, Cpu, Database,
   Download, Ellipsis, Eye, EyeOff, FileText, KeyRound, Layers, LayoutGrid, Lock, LockOpen, LogOut, Menu,
@@ -22,7 +22,7 @@ const ICONS = {
   server: Server, refresh: RefreshCw,
   arrowUp: ArrowUp, bell: Bell, book: BookOpen, camera: Camera, chevronDown: ChevronDown,
   chevronLeft: ChevronLeft, help: CircleHelp, code: Code, fileCode: FileCode, globe: Globe, image: Image,
-  tasks: ListChecks, deep: Telescope, microscope: Microscope, paperclip: Paperclip, sidebar: PanelLeft,
+  deep: Telescope, microscope: Microscope, paperclip: Paperclip, sidebar: PanelLeft,
   pin: Pin, unpin: PinOff, play: Play, newChat: SquarePen, sparkles: Sparkles, terminal: Terminal,
 };
 

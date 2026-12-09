@@ -107,8 +107,11 @@ def test_session_keeps_test_drive_flag():
 
 
 def test_message_keeps_feedback():
-    assert "feedback" in _cols(Message)
+    cols = _cols(Message)
+    assert "feedback" in cols
     assert {f.value for f in MessageFeedback} == {"up", "down"}
+    assert "answer_mode" not in cols
+    assert "tasks" not in cols
 
 
 def test_ingestion_job_keeps_queue_columns():

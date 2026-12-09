@@ -199,9 +199,10 @@ async def test_five_long_files_together_stay_within_the_budget(db_session, tmp_p
     db_session.add(user)
     await db_session.flush()
     refs = []
+    per_file = max(30_000, at.ATTACH_TEXT_CHARS // 3)
     for n in range(5):
         row = await cfs.save(db_session, root=str(tmp_path), user_id=user.id, lab_id=None,
-                             filename=f'long{n}.txt', data=(f'Fichier {n}\n' + 'x' * 30_000).encode())
+                             filename=f'long{n}.txt', data=(f'Fichier {n}\n' + 'x' * per_file).encode())
         refs.append(ref('file', row, f'long{n}.txt'))
     await db_session.commit()
     block, _, _, long_files = await at.build(db_session, refs, storage_root=str(tmp_path))

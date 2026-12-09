@@ -138,7 +138,6 @@ const S = {
   'sum.web': { zh: '联网搜索', fr: 'Web', en: 'Web' },
   'sum.code': { zh: '运行了 {n} 次 Python', fr: 'Python × {n}', en: 'Python × {n}' },
   'sum.seconds': { zh: '{n} 秒', fr: '{n} s', en: '{n} s' },
-  'tasks.title': { zh: '步骤清单 {done}/{n}', fr: 'Étapes {done}/{n}', en: 'Steps {done}/{n}' },
   'draft.note': { zh: '引用核对完成后显示最终回答', fr: 'La réponse finale s’affiche une fois les citations vérifiées.', en: 'The final answer shows once its citations are checked.' },
   'answer.stoppedElsewhere': { zh: '已在另一个窗口停止。', fr: 'Arrêtée depuis une autre fenêtre.', en: 'Stopped from another window.' },
   'chat.busy': { zh: '这段对话正在另一个窗口回答。等它结束后再发送，你输入的文字还在。', fr: 'Une autre fenêtre reçoit déjà une réponse dans cette conversation. Envoyez quand elle est finie : votre texte est conservé.', en: 'Another window is already getting an answer in this conversation. Send when it is done; your text is kept.' },

@@ -93,32 +93,6 @@ function ProcessLine({ answer, live }) {
   );
 }
 
-function TaskList({ tasks }) {
-  const t = useT();
-  const [open, setOpen] = useState(true);
-  if (!tasks?.length) return null;
-  const done = tasks.filter((x) => x.status === 'completed').length;
-  return (
-    <div className="mb-3 rounded-xl border border-border-subtle px-3 py-2">
-      <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-center gap-2 text-[13px] text-cream-secondary">
-        <Icon name="tasks" className="h-4 w-4" />
-        <span className="flex-1 text-left">{t('tasks.title', { done, n: tasks.length })}</span>
-        <Icon name={open ? 'chevronDown' : 'chevronRight'} className="h-3.5 w-3.5" />
-      </button>
-      {open && (
-        <ul className="mt-1.5 space-y-1">
-          {tasks.map((task) => (
-            <li key={task.id} className={`flex items-start gap-2 text-[13.5px] ${task.status === 'completed' ? 'text-cream-muted line-through' : task.status === 'cancelled' ? 'text-cream-faint line-through' : 'text-cream'}`}>
-              <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${task.status === 'completed' ? 'bg-success' : task.status === 'in_progress' ? 'bg-cyan' : 'bg-ink-elevated'}`} />
-              {task.content}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 /** An image a Python run printed, saved as a chat file (fetched with the session token). */
 function StoredImage({ fileId }) {
   const t = useT();
@@ -415,7 +389,6 @@ export const Answer = memo(function Answer({ answer, live, isLast, sessionId, on
   return (
     <div className="group/answer">
       <ProcessLine answer={answer} live={live && !hasText} />
-      <TaskList tasks={answer.tasks} />
       {live && !hasText && answer.draft && (
         <div>
           <div className="opacity-70">

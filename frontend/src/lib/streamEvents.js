@@ -14,8 +14,8 @@
 // answer is a question back, `clarification` follows with its options.
 // After `done`, a new conversation may receive its `title` (written from the
 // first question and answer), then `follow_ups` (suggested next questions).
-// While the agent works: `step` (what one tool call did), `tasks` (its
-// checklist), `code` (Python for this browser to run, agent/tools/code.py).
+// While the agent works: `step` (what one tool call did), `code` (Python for
+// this browser to run, agent/tools/code.py).
 
 import { quotaRefusal } from './quota.js';
 
@@ -51,10 +51,6 @@ export function interpretStreamEvent(ev) {
     case 'step': {
       const parsed = safeParse(ev.data);
       return parsed && typeof parsed.tool === 'string' ? { type: 'step', step: parsed } : { type: 'ignore' };
-    }
-    case 'tasks': {
-      const parsed = safeParse(ev.data);
-      return { type: 'tasks', tasks: Array.isArray(parsed) ? parsed : [] };
     }
     case 'code': {
       // server: the server runs it (python_runner); else this page runs it.

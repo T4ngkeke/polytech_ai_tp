@@ -18,14 +18,12 @@ export function applyToMessage(message, action) {
     // A question back to the student, with options to pick.
     case 'clarification':
       return { ...message, clarification: action.clarification };
-    // What the agent did (the process line) and its checklist.
+    // What the agent did (the process line).
     case 'status':
       return action.phase && action.phase !== (message.phases || []).at(-1)
         ? { ...message, phases: [...(message.phases || []), action.phase] } : message;
     case 'step':
       return { ...message, steps: [...(message.steps || []), action.step] };
-    case 'tasks':
-      return { ...message, tasks: action.tasks };
     // A Python run the page is doing: {id, code, status: loading|running|ok|error, ...output}.
     case 'code':
       return { ...message, live_runs: [...(message.live_runs || []),
