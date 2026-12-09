@@ -260,11 +260,10 @@ async def test_a_greeting_is_saved_and_charged(pg_session, tmp_path, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_the_answer_language_is_named_first_and_billed(pg_session, tmp_path, monkeypatch):
-    """A small call names the answer language (agent/context/language.py); the
-    answer turn ends with it. When that call fails, the answer still comes,
-    with the generic sentence. done gives the question's id too."""
-    from backend.app.agent.context.language import GENERIC_SENTENCE
+async def test_the_answer_turn_ends_with_language_reminder_and_no_extra_call(pg_session, tmp_path, monkeypatch):
+    """The last user turn ends with LANGUAGE_REMINDER directly (no separate
+    answer_language LLM call), and done carries the saved user_message_id."""
+    from backend.app.agent.runner import LANGUAGE_REMINDER
     try:
         db = pg_session
         _, _, _, student, _, chat, _, _ = await _indexed_pdf(db, tmp_path, monkeypatch)
@@ -279,44 +278,22 @@ async def test_the_answer_language_is_named_first_and_billed(pg_session, tmp_pat
                 if purpose == 'follow_ups':    # suggestions after the answer (test_follow_ups.py)
                     return ModelReply('{"follow_ups": []}', [], 'fixture', 5, 2)
                 seen.append((purpose, messages))
-                # A tool the model may call; withdrawn tools stay listed with tool_choice none.
-                offered.append(None if tool_choice == 'none' else tools)
                 return ModelReply('Hallo!', [], 'flash-next', 25, 8)
-        offered = []
-        class LanguageModel:
-            fail = False
-            async def __call__(self, messages, max_output, timeout, *, purpose='', **_):
-                if purpose == 'follow_ups':    # suggestions after the answer (test_follow_ups.py)
-                    return ModelReply('{"follow_ups": []}', [], 'fixture', 5, 2)
-                if LanguageModel.fail:
-                    raise TimeoutError()
-                seen.append((purpose, messages))
-                return ModelReply('German', [], 'flash-next', 40, 1)
         monkeypatch.setattr(chat_api, 'ResearchModel', FakeModel)
-        monkeypatch.setattr(chat_api, 'language_model', lambda agent: LanguageModel())
         client = await make_client(db, student)
         async with client:
             response = await client.post('/api/chat/stream', json={
                 'session_id': str(chat.id), 'message': 'Was ist ein Zeiger?',
                 'client_request_id': str(uuid.uuid4())})
             done = [data for name, data in events(response.text) if name == 'done'][0]
-            assert seen[0][0] == 'answer_language'
-            assert 'Was ist ein Zeiger?' in seen[0][1][-1]['content']
-            answer_turn = [m for purpose, m in seen if purpose == 'agent'][0]
-            assert answer_turn[-1]['content'].endswith('Write the answer in German.')
+            assert [p for p, _ in seen] == ['agent']
+            assert seen[0][1][-1]['content'].endswith(LANGUAGE_REMINDER)
             question = await db.get(Message, uuid.UUID(done['user_message_id']))
             assert question.content == 'Was ist ein Zeiger?'
             run = await db.scalar(select(AgentRun).where(AgentRun.session_id == chat.id))
             purposes = (await db.scalars(select(ModelCallUsage.purpose).where(
                 ModelCallUsage.run_id == run.id))).all()
-            assert sorted(purposes) == ['agent', 'answer_language']
-            LanguageModel.fail = True
-            seen.clear()
-            response = await client.post('/api/chat/stream', json={
-                'session_id': str(chat.id), 'message': 'Und jetzt?',
-                'client_request_id': str(uuid.uuid4())})
-            assert any(name == 'done' for name, _ in events(response.text))
-            assert seen[-1][1][-1]['content'].endswith(GENERIC_SENTENCE)
+            assert purposes == ['agent']
     finally:
         app.dependency_overrides.pop(get_storage_root, None)
 

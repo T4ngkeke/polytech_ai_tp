@@ -19,7 +19,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.auth import require_teacher
 from backend.app.database import get_db
 from backend.app.models import User
-from backend.app.routers.teacher_access import _verify_class_ownership, get_storage_root
+from backend.app.routers.teacher_access import (
+    _verify_class_ownership,
+    get_storage_root,
+    owned_document_or_404,
+)
 from backend.app.schemas import DocumentResponse, DocumentSummaryResponse
 from backend.app.services import document_service, lab_service
 
@@ -182,13 +186,6 @@ def _document_summaries(rows) -> list[DocumentSummaryResponse]:
     ]
 
 
-async def _owned_document_or_404(db, document_id, teacher):
-    doc = await document_service.get_owned_document(db, document_id, teacher.id)
-    if doc is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-    return doc
-
-
 @router.delete(
     "/documents/{document_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -205,7 +202,7 @@ async def delete_document(
     from fastapi.responses import JSONResponse
     from backend.app.services.document_cleanup import mark_deleted
     from backend.app.services.document_versions import VersionConflict
-    doc = await _owned_document_or_404(db, document_id, teacher)
+    doc = await owned_document_or_404(db, document_id, teacher)
     if expected_generation is None:
         raise HTTPException(422, "expected_generation_required")
     try:

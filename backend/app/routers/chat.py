@@ -27,7 +27,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.agent.context.history import history_budget
-from backend.app.agent.model import GREEDY, ResearchModel
+from backend.app.agent.model import ResearchModel
 from backend.app.agent.result import ResearchQuotaExceeded
 from backend.app.agent.tools.access import create_scope
 from backend.app.config import settings
@@ -79,12 +79,6 @@ KEEPALIVE_SECONDS = 15
 # Messages read for the history; its size limit (agent/context/history.py) decides
 # how many are sent.
 HISTORY_MESSAGES = 1000
-
-
-def language_model(agent: Endpoint):
-    """The model that names the answer language before each answer
-    (agent/context/language.py): the agent, without sampling. Tests replace it."""
-    return ResearchModel(agent, sampling=GREEDY)
 
 
 def _history_budget(context: int | None, limits) -> int:
@@ -549,7 +543,7 @@ async def _stream_research_events(request: Request, ctx: _ResearchContext, quest
         rerank_model=ctx.llm_config['rerank_model'],
         on_phase=on_phase, on_step=on_step, on_started=on_started, on_draft=on_draft,
         vision_fn=ctx.vision, vision_model=ctx.vlm.model, limits=ctx.limits,
-        language_model=language_model(ctx.agent), context_tokens=ctx.context_limit,
+        context_tokens=ctx.context_limit,
         allow_ask=ctx.allow_ask, exam_no_files=ctx.exam_no_files,
         session_factory=ctx.research_factory,
     ))

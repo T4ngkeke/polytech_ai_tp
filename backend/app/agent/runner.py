@@ -30,7 +30,12 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError, f
 
 from backend.app.agent.tools.course import DESCRIPTIONS, VIEW_SCHEMAS, CourseTools, error_text
 from backend.app.agent.context.history import estimate_tokens
-from backend.app.agent.context.language import language_sentence, with_language
+# Appended to the end of the last user message (never in the system prompt, so
+# the cached prefix stays stable across student languages).
+LANGUAGE_REMINDER = (
+    "Write the answer in the language the student writes in, unless the "
+    "teacher's rules set the answer language."
+)
 from backend.app.agent.tools.code import CODE_TOOL_NAMES, CODE_TOOLS, NO_CODE_NOTE, CodeTools
 from backend.app.agent.visuals import VISUAL_NOTE
 from backend.app.agent.tools.web import WEB_NOTE, WEB_TOOL_NAMES, WEB_TOOLS, WebTools
@@ -470,7 +475,7 @@ class ResearchRunner:
     async def run(self, question: str, *, history: list[dict] | None = None,
                   teaching_rules: str = '', research_note: str = '',
                   earlier_citations: dict[str, dict] | None = None,
-                  allow_ask: bool = False, answer_language: str | None = None,
+                  allow_ask: bool = False,
                   memory_context: str = '', attachment_context: str = '',
                   images: list[str] | None = None, exam_no_files: bool = False) -> ResearchResult:
         """Run the single-conversation ReAct loop and return a verified ResearchResult.
@@ -482,14 +487,13 @@ class ResearchRunner:
             research_note: Optional deep-research instruction appended to the system prompt.
             earlier_citations: Citations of earlier turns by [E#] label (may be re-cited).
             allow_ask: Offer ask_student (disabled right after a clarification turn).
-            answer_language: Target language from context/language.py, or None for generic rule.
             memory_context: Student's about-me + recalled class notes (not persisted).
             attachment_context, images: Attached file text and image data URLs.
             exam_no_files: Exam mode with zero allowed files -> no tools offered.
         """
         tools = self.course_tools
         catalogue = await tools.catalogue()
-        language = with_language('', language_sentence(answer_language))
+        language = '\n\n' + LANGUAGE_REMINDER
         messages = self._build_messages(
             question, catalogue=catalogue, history=history, teaching_rules=teaching_rules,
             research_note=research_note, memory_context=memory_context,
@@ -519,7 +523,7 @@ class ResearchRunner:
         permitted = {e.id: e.citation() for e in tools.evidence.all()}
         permitted.update({k: v for k, v in (earlier_citations or {}).items() if k not in permitted})
         answer, stop = await self._verify_and_correct_citations(state, answer, stop, permitted)
-        return await self._finalize(state, answer, stop, permitted, answer_language)
+        return await self._finalize(state, answer, stop, permitted)
 
     # -- prompt & availability setup -----------------------------------------
 
@@ -813,13 +817,13 @@ class ResearchRunner:
 
     async def _finalize(
         self, state: _RunState, answer: str, stop: str,
-        permitted: dict[str, dict], answer_language: str | None,
+        permitted: dict[str, dict],
     ) -> ResearchResult:
         """Fallback to verified page list if no usable answer, recheck access, and build result."""
         unresolved: list[str] = []
         if not answer or _has_tool_markup(answer):
             stop = stop if stop not in ('finished', 'budget_exhausted') else 'no_answer'
-            answer = partial_answer(self.course_tools.state(), answer_language)
+            answer = partial_answer(self.course_tools.state())
             stop, unresolved = 'partial_' + stop, ['research_incomplete']
         cited = cited_ids(answer)
         self.on_phase('checking_sources')

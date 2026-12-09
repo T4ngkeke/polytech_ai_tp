@@ -12,7 +12,12 @@ from backend.app.services.document_access import DocumentNotFound
 from backend.app.services.research_runs import ResearchRuns
 from backend.app.database import get_db
 from backend.app.models import Class, ClassStudent, Lab, Session, UsageStat, User, UserRole
-from backend.app.routers.teacher_access import _class_access, _lab_access, _verify_class_ownership
+from backend.app.routers.teacher_access import (
+    _class_access,
+    _lab_access,
+    _verify_class_ownership,
+    verify_student_in_teacher_classes,
+)
 from backend.app.schemas import SessionWithMessagesResponse, StudentSummaryResponse
 from backend.app.services import class_service, memory_service, quota_service, search_service
 
@@ -22,24 +27,27 @@ router = APIRouter(prefix="/api/teacher", tags=["teacher"])
 async def _build_student_summaries(
     db: AsyncSession, students: list[User]
 ) -> list[StudentSummaryResponse]:
-    """Attach today's token usage to each student (per-student lookup)."""
+    """Attach today's token usage to each student in a single batch query."""
+    if not students:
+        return []
     today = quota_service.today()
-    summaries: list[StudentSummaryResponse] = []
-    for student in students:
-        usage_result = await db.execute(
-            select(UsageStat).where(UsageStat.user_id == student.id, UsageStat.date == today)
+    student_ids = [s.id for s in students]
+    usage_rows = (
+        await db.execute(
+            select(UsageStat).where(UsageStat.user_id.in_(student_ids), UsageStat.date == today)
         )
-        usage = usage_result.scalar_one_or_none()
-        summaries.append(
-            StudentSummaryResponse(
-                id=student.id,
-                username=student.username,
-                daily_token_quota=student.daily_token_quota,
-                tokens_used_today=usage.tokens_used if usage else 0,
-                request_count_today=usage.request_count if usage else 0,
-            )
+    ).scalars().all()
+    usage_by_user = {u.user_id: u for u in usage_rows}
+    return [
+        StudentSummaryResponse(
+            id=student.id,
+            username=student.username,
+            daily_token_quota=student.daily_token_quota,
+            tokens_used_today=usage.tokens_used if (usage := usage_by_user.get(student.id)) else 0,
+            request_count_today=usage.request_count if usage else 0,
         )
-    return summaries
+        for student in students
+    ]
 
 
 # ===================================================================
@@ -262,14 +270,6 @@ async def refill_class_quota(
 # ===================================================================
 
 
-async def _my_student(db: AsyncSession, student_id: uuid.UUID, teacher: User) -> None:
-    """404 unless the student is in one of the teacher's classes."""
-    found = await db.scalar(select(ClassStudent.student_id).join(Class, Class.id == ClassStudent.class_id).where(
-        ClassStudent.student_id == student_id, Class.teacher_id == teacher.id, Class.is_deleted.is_(False)).limit(1))
-    if found is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not in your classes")
-
-
 @router.post("/quota-requests/{student_id}/ignore")
 async def ignore_quota_request(
     student_id: uuid.UUID,
@@ -278,7 +278,7 @@ async def ignore_quota_request(
 ) -> dict:
     """Ignore the student's open request: the limits stay, and the student
     cannot ask again today. 409 no_open_request when there is none."""
-    await _my_student(db, student_id, teacher)
+    await verify_student_in_teacher_classes(db, student_id, teacher)
     if not await quota_service.ignore_request(db, student_id=student_id, by=teacher.id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="no_open_request")
     await db.commit()
@@ -292,7 +292,7 @@ async def unignore_quota_request(
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict:
     """Undo an ignore of today: the request is open again."""
-    await _my_student(db, student_id, teacher)
+    await verify_student_in_teacher_classes(db, student_id, teacher)
     if not await quota_service.ignore_request(db, student_id=student_id, by=teacher.id, undo=True):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="nothing_to_undo")
     await db.commit()

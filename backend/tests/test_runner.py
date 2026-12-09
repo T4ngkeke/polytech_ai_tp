@@ -4,12 +4,12 @@ from uuid import uuid4
 
 import pytest
 
-from backend.app.agent.context.language import GENERIC_SENTENCE
 from backend.app.agent.tools.course import CourseTools
 from backend.app.agent.model import ModelReply
 from backend.app.agent.result import ResearchRunStopped
 from backend.app.agent.runner import (
-    COURSE_TOOLS, FINISH_TURN, NO_LEAD_TURN, ResearchRunner, lead_pages, partial_answer, system_prompt,
+    COURSE_TOOLS, FINISH_TURN, LANGUAGE_REMINDER, NO_LEAD_TURN, ResearchRunner, lead_pages,
+    partial_answer, system_prompt,
 )
 from backend.tests.test_course_tools import ViewFixture
 
@@ -55,7 +55,7 @@ def test_research_limits_from_admin_values():
     assert (limits.research_seconds, limits.total_seconds) == (120, 120)
 
 
-FR = GENERIC_SENTENCE   # no language name given: the generic sentence
+FR = LANGUAGE_REMINDER   # generic language sentence appended to the last user turn
 
 
 @pytest.mark.asyncio

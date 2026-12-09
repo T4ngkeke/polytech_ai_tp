@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.auth import require_teacher
 from backend.app.database import get_db
 from backend.app.models import Class, ClassStudent, Lab, RuleItem, SkillPreset, User
+from backend.app.routers.teacher_access import owned_rule_item_or_404
 from backend.app.schemas import (
     RuleItemCreate,
     RuleItemResponse,
@@ -64,14 +65,6 @@ async def _check_source(db: AsyncSession, source: str | None, teacher: User) -> 
     raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="unknown_rule_source")
 
 
-async def _owned_item(db: AsyncSession, item_id: uuid.UUID, teacher: User) -> RuleItem:
-    item = await db.scalar(select(RuleItem).join(Class, Class.id == RuleItem.class_id).where(
-        RuleItem.id == item_id, Class.teacher_id == teacher.id))
-    if item is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
-    return item
-
-
 # ===================================================================
 # Rules: a list per class, lab or student (rule_service)
 # ===================================================================
@@ -118,7 +111,7 @@ async def update_rule_item(
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> RuleItemResponse:
     """Change the text of a rule, switch it on or off, or change its source."""
-    item = await _owned_item(db, item_id, teacher)
+    item = await owned_rule_item_or_404(db, item_id, teacher)
     extra = {}
     if "source" in body.model_fields_set:
         extra["source"] = await _check_source(db, body.source, teacher)
@@ -133,7 +126,7 @@ async def delete_rule_item(
     teacher: User = Depends(require_teacher),
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Response:
-    item = await _owned_item(db, item_id, teacher)
+    item = await owned_rule_item_or_404(db, item_id, teacher)
     await db.delete(item)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

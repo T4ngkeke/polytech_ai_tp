@@ -57,7 +57,7 @@ async def test_legacy_endpoint_sends_enable_thinking_false_and_respects_max_outp
     assert req['temperature'] == 0.7
 
     # Utility calls keep their small max_output and deterministic temperature=0.
-    await model([{'role': 'user', 'content': 'hi'}], 16, 15, purpose='answer_language')
+    await model([{'role': 'user', 'content': 'hi'}], 16, 15, purpose='title')
     util = fake.calls[1]
     assert util['max_tokens'] == 16
     assert util['temperature'] == 0.0
@@ -82,12 +82,6 @@ async def test_reasoning_effort_endpoint_switches_light_purposes_to_none_and_tem
     assert req['temperature'] == 1.0 and req['top_p'] == 0.95 and req['presence_penalty'] == 0.0
     assert req['extra_body'] == {'reasoning_effort': 'high', 'top_k': 20}
 
-    await model([{'role': 'user', 'content': 'check'}], 16, 15, purpose='answer_language')
-    u = fake.calls[-1]
-    assert u['max_tokens'] == 768
-    assert u['temperature'] == 0.0
-    assert u['extra_body'] == {'reasoning_effort': 'low'}
-
     for purpose in ('context_compaction',
                     'title', 'follow_ups', 'memory_review', 'rule_check', 'picture_caption'):
         await model([{'role': 'user', 'content': 'check'}], 16, 15, purpose=purpose)
@@ -96,10 +90,10 @@ async def test_reasoning_effort_endpoint_switches_light_purposes_to_none_and_tem
         assert u['temperature'] == 0.0
         assert u['extra_body'] == {'reasoning_effort': 'none'}
 
-    # When the server itself is configured as reasoning_effort='none', gates stay 'none'.
+    # When the server itself is configured as reasoning_effort='none', utility calls stay 'none'.
     none_model = ResearchModel(Endpoint('http://m/v1', '', 'qwen4-35b', reasoning_effort='none'))
     monkeypatch.setattr(ResearchModel, 'client', property(lambda self: fake))
-    await none_model([{'role': 'user', 'content': 'check'}], 16, 15, purpose='answer_language')
+    await none_model([{'role': 'user', 'content': 'check'}], 16, 15, purpose='title')
     u = fake.calls[-1]
     assert u['max_tokens'] == 16
     assert u['extra_body'] == {'reasoning_effort': 'none'}

@@ -17,7 +17,6 @@ from sqlalchemy import select
 
 from backend.app.agent.tools.course import CourseTools
 from backend.app.agent.context.history import DEFAULT_CONTEXT, estimate_tokens
-from backend.app.agent.context.language import ask_language
 from backend.app.agent.result import ResearchQuotaExceeded, ResearchRunStopped
 from backend.app.agent.runner import ResearchRunner, min_score_for
 from backend.app.agent.tools.access import PerCallTools, ResearchScope
@@ -161,13 +160,9 @@ async def run_persisted_research(*, scope: ResearchScope, question: str,
                                  vision_model: str = '',
                                  exam_no_files: bool = False,
                                  limits: ResearchLimits = ResearchLimits(),
-                                 language_model=None,
                                  context_tokens: int | None = None) -> dict:
     """model: agent.model.ResearchModel (or a test double with the same call).
-    language_model: the model that names the answer language first
-    (agent/context/language.py, billed like the others); None: no such call, the
-    generic language sentence. context_tokens: the model server's context, a
-    ceiling for the research input.
+    context_tokens: the model server's context, a ceiling for the research input.
     exam_no_files: the class is in exam mode and its teacher allowed no file.
     The chat endpoint has already limited the scope to the allowed files (so
     here it is empty); the run then has no tools at all."""
@@ -243,17 +238,6 @@ async def run_persisted_research(*, scope: ResearchScope, question: str,
     try:
         billed = usage.wrap_model(run_id=started.run_id, model=model_name,
                                   alpha=token_alpha, beta=token_beta, call=model)
-        answer_language = None
-        if language_model is not None:
-            small = usage.wrap_model(run_id=started.run_id, model=model_name, alpha=token_alpha,
-                                     beta=token_beta, call=language_model)
-            try:
-                answer_language = await ask_language(small, question, history, teaching_rules)
-            except (ResearchQuotaExceeded, ResearchRunStopped, asyncio.CancelledError):
-                raise
-            except Exception as exc:
-                # The answer still comes with the generic language sentence.
-                failure_log.record('answer_language', type(exc).__name__)
         course_tools = CourseTools(tools, max_tool_calls=limits.tool_calls,
                                    research_seconds=limits.research_seconds,
                                    max_visual_calls=limits.visual_calls,
@@ -267,7 +251,7 @@ async def run_persisted_research(*, scope: ResearchScope, question: str,
             code_tools=code_tools, file_tools=file_tools, on_step=on_step)
         result = await runner.run(question, history=history, teaching_rules=teaching_rules,
                                   research_note=research_note, earlier_citations=earlier_citations,
-                                  allow_ask=allow_ask, answer_language=answer_language,
+                                  allow_ask=allow_ask,
                                   memory_context=memory_context, attachment_context=attachment_context,
                                   images=images, exam_no_files=exam_no_files)
         await runs.finish_run(started.run_id, result)

@@ -1,13 +1,15 @@
-"""Helpers shared by the teacher route modules: storage root and class or lab access checks."""
+"""Helpers shared by the teacher route modules: storage root and ownership/access checks."""
 
 import uuid
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.config import settings
-from backend.app.models import Class, Lab, User, UserRole
-from backend.app.services import class_service, lab_service
+from backend.app.models import Class, ClassStudent, Document, Lab, RuleItem, User, UserRole
+from backend.app.services import class_service, document_service, lab_service
+
 
 def get_storage_root() -> str:
     """Storage root for uploaded documents (overridable in tests)."""
@@ -38,3 +40,45 @@ async def _lab_access(db: AsyncSession, lab_id: uuid.UUID, user: User) -> Lab:
     if user.role != UserRole.admin:
         await lab_service.verify_lab_ownership(db, lab, teacher_id=user.id)
     return lab
+
+
+async def owned_document_or_404(
+    db: AsyncSession, document_id: uuid.UUID, teacher: User,
+) -> Document:
+    """Fetch a non-deleted document owned by the teacher, or raise 404."""
+    doc = await document_service.get_owned_document(db, document_id, teacher.id)
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    return doc
+
+
+async def verify_student_in_teacher_classes(
+    db: AsyncSession, student_id: uuid.UUID, teacher: User,
+) -> None:
+    """Raise 404 unless the student is enrolled in at least one active class of the teacher."""
+    found = await db.scalar(
+        select(ClassStudent.student_id)
+        .join(Class, Class.id == ClassStudent.class_id)
+        .where(
+            ClassStudent.student_id == student_id,
+            Class.teacher_id == teacher.id,
+            Class.is_deleted.is_(False),
+        )
+        .limit(1)
+    )
+    if found is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not in your classes")
+
+
+async def owned_rule_item_or_404(
+    db: AsyncSession, item_id: uuid.UUID, teacher: User,
+) -> RuleItem:
+    """Fetch a rule item belonging to one of the teacher's classes, or raise 404."""
+    item = await db.scalar(
+        select(RuleItem)
+        .join(Class, Class.id == RuleItem.class_id)
+        .where(RuleItem.id == item_id, Class.teacher_id == teacher.id)
+    )
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
+    return item

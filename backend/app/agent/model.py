@@ -17,14 +17,9 @@ from backend.app.services.model_routing import Endpoint
 GREEDY = {'temperature': 0}
 QWEN_NON_THINKING = {'temperature': 0.7, 'top_p': 0.8, 'top_k': 20}
 LIGHT_PURPOSES = frozenset({
-    'answer_language', 'context_compaction',
+    'context_compaction',
     'title', 'follow_ups', 'memory_review', 'rule_check', 'picture_caption',
 })
-# Language classification benefits strongly from brief deterministic reasoning
-# (N=200: 85.0%->99.0% at ~25 thinking tokens), so give it reasoning_effort='low'
-# and room for thinking tokens whenever the server has reasoning enabled.
-LOW_REASONING_PURPOSES = frozenset({'answer_language'})
-LOW_REASONING_MAX_OUTPUT = 768
 REASONING_EFFORTS = frozenset({'none', 'low', 'medium', 'high', 'xhigh'})
 _CODE_SPAN = re.compile(r'(```[\s\S]*?```|`[^`\n]*`)')
 _DISPLAY_BRACKET = re.compile(r'\\\[([\s\S]*?)\\\]')
@@ -101,17 +96,13 @@ class ResearchModel(shared_clients.EndpointClient):
     async def __call__(self, messages: list[dict], max_output: int, timeout: float, *,
                        tools: list[dict] | None = None, tool_choice: str | None = None,
                        purpose: str = '', on_text: Callable[[str], None] | None = None) -> ModelReply:
-        # purpose (agent, answer, citation_correction, answer_language, ...)
+        # purpose (agent, answer, citation_correction, context_compaction, ...)
         # selects billing and keeps short utility calls deterministic.
         # on_text, when given, receives the visible text as it is generated
         # (a draft: the caller still checks the whole reply).
         is_light = purpose in LIGHT_PURPOSES
         if self.reasoning_effort in REASONING_EFFORTS:
-            if purpose in LOW_REASONING_PURPOSES and self.reasoning_effort != 'none':
-                sampling = {'temperature': 0.0}
-                extra_body = {'reasoning_effort': 'low'}
-                effective_max_output = max(max_output, LOW_REASONING_MAX_OUTPUT)
-            elif is_light:
+            if is_light:
                 sampling = {'temperature': 0.0}
                 extra_body = {'reasoning_effort': 'none'}
                 effective_max_output = max_output
