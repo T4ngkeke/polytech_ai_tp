@@ -446,8 +446,6 @@ async def test_persisted_orchestrator_is_idempotent_and_save_failure_never_retur
 
     async def clarify(messages, max_output, timeout, **kwargs):
         calls.append(kwargs['purpose'])
-        if kwargs['purpose'] == 'answer_check':
-            return ModelReply('DONE', model='fake', input_tokens=50, output_tokens=1)
         return ModelReply('Which course do you mean?', model='fake', input_tokens=42, output_tokens=13)
     kwargs = dict(scope=scope, question='Which?', client_request_id='orchestrated',
         model=clarify, model_name='fake',
@@ -456,14 +454,13 @@ async def test_persisted_orchestrator_is_idempotent_and_save_failure_never_retur
     first = await run_persisted_research(**kwargs)
     second = await run_persisted_research(**kwargs)
     assert first == second and first['status'] == 'finished'
-    # The clarification has no research and no citation, so it gets one check.
-    assert calls == ['agent', 'answer_check'] and first['answer'] == 'Which course do you mean?'
+    assert calls == ['agent'] and first['answer'] == 'Which course do you mean?'
     async with factory() as db:
         run = await db.get(AgentRun, uuid.UUID(first['run_id']))
         assistant = await db.get(Message, run.assistant_message_id)
-        assert assistant.billed_tokens == 32  # round(42*.2+13) + round(50*.2+1)
+        assert assistant.billed_tokens == 21  # round(42*.2+13)
         assert await db.scalar(select(func.count()).select_from(Message)) == 2
-        assert await db.scalar(select(func.count()).select_from(ModelCallUsage)) == 2
+        assert await db.scalar(select(func.count()).select_from(ModelCallUsage)) == 1
 
     # The model can cite a fake but syntactically valid reader item. The final
     # DB check rejects it, so no successful result escapes the orchestrator.

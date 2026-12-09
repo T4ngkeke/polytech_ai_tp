@@ -40,7 +40,6 @@ The folder has two subfolders (since 2026-11-26): `tools/` and `context/`. The m
 | `context/memory.py` | The student's notes of a class (`services/memory_service.py`), ported from Open WebUI: the notes that fit go at the end of each research question (`<memory_context>`, 2000 characters at most), and a background review every 4 student turns adds, rewrites or removes notes (learning preferences and progress only). Not in exam mode, in a test drive, or when the student turned memory off. The review is not charged to the student. |
 | `context/attachments.py` | What a question attaches, as the model receives it: images as image parts of the question, a PDF or text file as text (20,000 characters at most), an earlier chat as text; a scanned PDF asks for a screenshot; an attached course file limits the search. Never cited as `[E#]`. |
 | `context/language.py` | One small model call that names the language of the answer, from the teacher's rules and the student's last messages. |
-| `context/retrieval.py` | One small model call before a follow-up: whether it is about the earlier answer (answered from the conversation, without the course tools) or needs the course. |
 
 ### After the answer
 

@@ -239,55 +239,16 @@ async def test_bad_arguments_return_an_error_to_the_model():
 
 
 @pytest.mark.asyncio
-async def test_a_greeting_is_checked_once_and_kept():
-    model = Script('Bonjour ! Que cherches-tu ?', 'DONE')
+async def test_a_greeting_ends_in_one_call_without_tools():
+    model = Script('Bonjour ! Que cherches-tu ?')
     result = await ResearchRunner(CourseTools(ViewFixture()), model).run('Bonjour')
     assert result.answer == 'Bonjour ! Que cherches-tu ?' and result.stop_reason == 'finished'
-    assert model.purposes == ['agent', 'answer_check'] and model.with_tools == [True, True]
-    assert model.seen[1][-1]['content'].startswith('The student has not seen this reply yet.')
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('check_reply', ['DONE — a greeting, no course material.', 'done.', '',
-                                         '<tool_call>{"name": "search"}</tool_call>'])
-async def test_done_with_words_or_an_unusable_check_reply_keeps_the_reply(check_reply):
-    model = Script('Bonjour ! Que cherches-tu ?', check_reply)
-    result = await ResearchRunner(CourseTools(ViewFixture()), model).run('Bonjour')
-    assert result.answer == 'Bonjour ! Que cherches-tu ?' and result.stop_reason == 'finished'
-
-
-@pytest.mark.asyncio
-async def test_a_promise_without_a_tool_call_leads_to_research():
-    # Seen with Qwen3.8-27B: "Laissez-moi la lire..." and no tool call.
-    model = Script('Je dois vérifier la page 10. Laissez-moi la lire.',
-                   [('read', {'page': 'd1.p10'})], 'Vin3 = product(Vin1, Années) [E1].')
-    result = await ResearchRunner(CourseTools(ViewFixture()), model).run('Que dit la page 10 ?')
-    assert result.answer == 'Vin3 = product(Vin1, Années) [E1].'
-    assert [c['evidence_id'] for c in result.citations] == ['E1'] and result.tool_calls == 1
-    assert model.purposes == ['agent', 'answer_check', 'agent']
-
-
-@pytest.mark.asyncio
-async def test_a_new_reply_to_the_check_is_the_answer_and_is_not_checked_again():
-    model = Script('[assistant stopped]', 'Je ne peux pas répondre sans le cours.')
-    result = await ResearchRunner(CourseTools(ViewFixture()), model).run('Q ?')
-    assert result.answer == 'Je ne peux pas répondre sans le cours.' and len(model.purposes) == 2
-
-
-@pytest.mark.asyncio
-async def test_a_failed_check_keeps_the_reply():
-    class Failing(Script):
-        async def __call__(self, messages, max_output, timeout, *, tools=None, tool_choice=None, purpose=''):
-            if purpose == 'answer_check':
-                raise ConnectionError('down')
-            return await super().__call__(messages, max_output, timeout, tools=tools, tool_choice=tool_choice, purpose=purpose)
-    result = await ResearchRunner(CourseTools(ViewFixture()), Failing('Merci, à bientôt !')).run('Merci')
-    assert result.answer == 'Merci, à bientôt !' and result.stop_reason == 'finished'
+    assert model.purposes == ['agent'] and model.with_tools == [True]
 
 
 @pytest.mark.asyncio
 async def test_history_is_sent_as_turns_with_their_evidence_ids():
-    model = Script('Oui.', 'DONE')
+    model = Script('Oui.')
     history = [{'role': 'user', 'content': 'Produit cartésien ?'},
                {'role': 'assistant', 'content': 'Voir la page 10 [E1, E2].'}]
     await ResearchRunner(CourseTools(ViewFixture()), model).run('Et la page 11 ?', history=history)
@@ -671,41 +632,28 @@ async def test_failed_searches_do_not_count_as_searches_without_a_new_page():
 
 @pytest.mark.asyncio
 async def test_no_lead_calls_zero_sends_no_note():
-    model = Script(*[[('search', {'query': f'q{n}'})] for n in range(5)], 'Réponse sans source.', 'DONE')
+    model = Script(*[[('search', {'query': f'q{n}'})] for n in range(5)], 'Réponse sans source.')
     await ResearchRunner(CourseTools(ViewFixture(), max_tool_calls=10), model, max_tool_calls=10,
                          no_lead_calls=0).run('Question ?')
     assert not any(m['content'] == NO_LEAD_TURN.format(n=3) for m in model.seen[-1] if m['role'] == 'user')
 
 
 @pytest.mark.asyncio
-async def test_with_teacher_rules_the_tool_results_end_with_a_reminder():
-    from backend.app.agent.runner import RULES_REMINDER
+async def test_teacher_rules_stay_in_system_prompt_without_polluting_tool_results():
     model = Script([('read', {'page': 'd1.p10'})], 'Réponse [E1].')
     await ResearchRunner(CourseTools(ViewFixture()), model).run(
         'Q ?', teaching_rules='[CLASS RULES]\n1. Court.')
+    assert '[CLASS RULES]\n1. Court.' in model.seen[0][0]['content']
     tool = [m for m in model.seen[-1] if m['role'] == 'tool']
-    assert tool[-1]['content'].endswith('\n\n' + RULES_REMINDER.format(rules='[CLASS RULES]\n1. Court.'))
-    plain = Script([('read', {'page': 'd1.p10'})], 'Réponse [E1].')
-    await ResearchRunner(CourseTools(ViewFixture()), plain).run('Q ?')
-    assert 'Reminder:' not in [m for m in plain.seen[-1] if m['role'] == 'tool'][-1]['content']
+    assert 'Reminder:' not in tool[-1]['content']
 
 
-async def test_a_first_question_starts_with_one_search_and_its_best_pages_read():
-    model = Script('Vin3 = product(Vin1, Années) [E1].')
-    steps = []
-    result = await ResearchRunner(CourseTools(ViewFixture()), model, pre_read_pages=3,
-                                  on_step=steps.append).run('Produit cartésien ?')
-    assert result.stop_reason == 'finished' and result.model_calls == 1 and result.tool_calls == 2
-    seen = model.seen[0]
-    assert [m['role'] for m in seen] == ['system', 'user', 'assistant', 'tool', 'assistant', 'tool']
-    assert json.loads(seen[2]['tool_calls'][0]['function']['arguments']) == {'query': 'Produit cartésien ?'}
-    assert json.loads(seen[4]['tool_calls'][0]['function']['arguments']) == {'pages': ['d1.p9']}
-    assert [s['tool'] for s in steps] == ['search', 'read']
-    # A follow-up starts with nothing: its words alone often do not name the topic.
-    model = Script('Oui.')
-    await ResearchRunner(CourseTools(ViewFixture()), model, pre_read_pages=3).run(
-        'Et le suivant ?', history=[{'role': 'user', 'content': 'Q'}, {'role': 'assistant', 'content': 'A'}])
-    assert [m['role'] for m in model.seen[0]] == ['system', 'user', 'assistant', 'user']
+@pytest.mark.asyncio
+async def test_first_question_starts_cleanly_without_synthetic_preread():
+    model = Script('Réponse directe.')
+    result = await ResearchRunner(CourseTools(ViewFixture()), model).run('Help')
+    assert result.stop_reason == 'finished' and result.model_calls == 1 and result.tool_calls == 0
+    assert [m['role'] for m in model.seen[0]] == ['system', 'user']
 
 
 async def test_withdrawn_tools_stay_listed_so_the_prompt_keeps_its_start():

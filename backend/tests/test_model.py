@@ -82,14 +82,13 @@ async def test_reasoning_effort_endpoint_switches_light_purposes_to_none_and_tem
     assert req['temperature'] == 1.0 and req['top_p'] == 0.95 and req['presence_penalty'] == 0.0
     assert req['extra_body'] == {'reasoning_effort': 'high', 'top_k': 20}
 
-    for purpose in ('answer_language', 'retrieval_gate'):
-        await model([{'role': 'user', 'content': 'check'}], 16, 15, purpose=purpose)
-        u = fake.calls[-1]
-        assert u['max_tokens'] == 768
-        assert u['temperature'] == 0.0
-        assert u['extra_body'] == {'reasoning_effort': 'low'}
+    await model([{'role': 'user', 'content': 'check'}], 16, 15, purpose='answer_language')
+    u = fake.calls[-1]
+    assert u['max_tokens'] == 768
+    assert u['temperature'] == 0.0
+    assert u['extra_body'] == {'reasoning_effort': 'low'}
 
-    for purpose in ('answer_check', 'context_compaction',
+    for purpose in ('context_compaction',
                     'title', 'follow_ups', 'memory_review', 'rule_check', 'picture_caption'):
         await model([{'role': 'user', 'content': 'check'}], 16, 15, purpose=purpose)
         u = fake.calls[-1]

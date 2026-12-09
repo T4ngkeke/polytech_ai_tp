@@ -249,7 +249,7 @@ async def test_a_greeting_is_saved_and_charged(pg_session, tmp_path, monkeypatch
             assert run.stop_reason == 'finished'
             calls = (await db.scalars(select(ModelCallUsage).where(
                 ModelCallUsage.run_id == run.id))).all()
-            assert sorted(c.purpose for c in calls) == ['agent', 'answer_check']
+            assert [c.purpose for c in calls] == ['agent']
             assert {c.model for c in calls} == {'flash-next'}
             history = await client.get(f'/api/student/sessions/{chat.id}')
             assert history.status_code == 200
@@ -281,18 +281,16 @@ async def test_the_answer_language_is_named_first_and_billed(pg_session, tmp_pat
                 seen.append((purpose, messages))
                 # A tool the model may call; withdrawn tools stay listed with tool_choice none.
                 offered.append(None if tool_choice == 'none' else tools)
-                return ModelReply('DONE' if purpose == 'answer_check' else 'Hallo!', [], 'flash-next', 25, 8)
+                return ModelReply('Hallo!', [], 'flash-next', 25, 8)
         offered = []
         class LanguageModel:
-            fail, gate = False, 'COURSE'
+            fail = False
             async def __call__(self, messages, max_output, timeout, *, purpose='', **_):
                 if purpose == 'follow_ups':    # suggestions after the answer (test_follow_ups.py)
                     return ModelReply('{"follow_ups": []}', [], 'fixture', 5, 2)
                 if LanguageModel.fail:
                     raise TimeoutError()
                 seen.append((purpose, messages))
-                if purpose == 'retrieval_gate':     # agent/context/retrieval.py
-                    return ModelReply(LanguageModel.gate, [], 'flash-next', 40, 1)
                 return ModelReply('German', [], 'flash-next', 40, 1)
         monkeypatch.setattr(chat_api, 'ResearchModel', FakeModel)
         monkeypatch.setattr(chat_api, 'language_model', lambda agent: LanguageModel())
@@ -311,7 +309,7 @@ async def test_the_answer_language_is_named_first_and_billed(pg_session, tmp_pat
             run = await db.scalar(select(AgentRun).where(AgentRun.session_id == chat.id))
             purposes = (await db.scalars(select(ModelCallUsage.purpose).where(
                 ModelCallUsage.run_id == run.id))).all()
-            assert sorted(purposes) == ['agent', 'answer_check', 'answer_language']
+            assert sorted(purposes) == ['agent', 'answer_language']
             LanguageModel.fail = True
             seen.clear()
             response = await client.post('/api/chat/stream', json={
@@ -319,16 +317,6 @@ async def test_the_answer_language_is_named_first_and_billed(pg_session, tmp_pat
                 'client_request_id': str(uuid.uuid4())})
             assert any(name == 'done' for name, _ in events(response.text))
             assert seen[-1][1][-1]['content'].endswith(GENERIC_SENTENCE)
-            # A question about the earlier answer: the same small calls, then
-            # one answer call without tools (agent/context/retrieval.py).
-            LanguageModel.fail, LanguageModel.gate = False, 'CONVERSATION'
-            seen.clear(); offered.clear()
-            response = await client.post('/api/chat/stream', json={
-                'session_id': str(chat.id), 'message': 'Wie meinst du das?',
-                'client_request_id': str(uuid.uuid4())})
-            assert any(name == 'done' for name, _ in events(response.text))
-            assert sorted(p for p, _ in seen) == ['answer', 'answer_language', 'retrieval_gate']
-            assert offered == [None]
     finally:
         app.dependency_overrides.pop(get_storage_root, None)
 

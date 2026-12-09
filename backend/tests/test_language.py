@@ -70,17 +70,17 @@ async def test_research_ends_the_question_with_the_language_sentence():
     from backend.app.agent.runner import ResearchRunner
     from backend.tests.test_course_tools import ViewFixture
     from backend.tests.test_runner import Script
-    model = Script('A pointer holds an address.', 'DONE')   # the answer, then CHECK_TURN
+    model = Script('A pointer holds an address.')
     await ResearchRunner(CourseTools(ViewFixture()), model).run('What is a pointer?', answer_language='English')
     assert model.seen[0][-1]['content'] == 'What is a pointer?\n\nWrite the answer in English.'
     # The system message does not depend on the language (cached prefix).
-    other = Script('A pointer holds an address.', 'DONE')   # the answer, then CHECK_TURN
+    other = Script('A pointer holds an address.')
     await ResearchRunner(CourseTools(ViewFixture()), other).run("C'est quoi un pointeur ?",
                                                                  answer_language='French')
     assert other.seen[0][0] == model.seen[0][0]
     assert other.seen[0][-1]['content'].endswith('Write the answer in French.')
     # No language name (the call failed): the generic sentence.
-    generic = Script('A pointer holds an address.', 'DONE')   # the answer, then CHECK_TURN
+    generic = Script('A pointer holds an address.')
     await ResearchRunner(CourseTools(ViewFixture()), generic).run('Was ist ein Zeiger?')
     assert generic.seen[0][-1]['content'].endswith(GENERIC_SENTENCE)
 

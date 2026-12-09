@@ -17,14 +17,13 @@ from backend.app.services.model_routing import Endpoint
 GREEDY = {'temperature': 0}
 QWEN_NON_THINKING = {'temperature': 0.7, 'top_p': 0.8, 'top_k': 20}
 LIGHT_PURPOSES = frozenset({
-    'answer_language', 'retrieval_gate', 'answer_check', 'context_compaction',
+    'answer_language', 'context_compaction',
     'title', 'follow_ups', 'memory_review', 'rule_check', 'picture_caption',
 })
-# Gate classifiers benefit strongly from brief deterministic reasoning (N=400:
-# 85.0%->99.0% on answer_language, 88.5%->99.5% on retrieval_gate at ~25-35
-# thinking tokens), so give them reasoning_effort='low' and room for thinking
-# tokens whenever the server has reasoning enabled.
-LOW_REASONING_PURPOSES = frozenset({'answer_language', 'retrieval_gate'})
+# Language classification benefits strongly from brief deterministic reasoning
+# (N=200: 85.0%->99.0% at ~25 thinking tokens), so give it reasoning_effort='low'
+# and room for thinking tokens whenever the server has reasoning enabled.
+LOW_REASONING_PURPOSES = frozenset({'answer_language'})
 LOW_REASONING_MAX_OUTPUT = 768
 REASONING_EFFORTS = frozenset({'none', 'low', 'medium', 'high', 'xhigh'})
 _CODE_SPAN = re.compile(r'(```[\s\S]*?```|`[^`\n]*`)')
@@ -102,9 +101,8 @@ class ResearchModel(shared_clients.EndpointClient):
     async def __call__(self, messages: list[dict], max_output: int, timeout: float, *,
                        tools: list[dict] | None = None, tool_choice: str | None = None,
                        purpose: str = '', on_text: Callable[[str], None] | None = None) -> ModelReply:
-        # purpose (agent, answer, citation_correction, answer_language,
-        # retrieval_gate, answer_check) selects billing and keeps short utility
-        # calls deterministic and non-thinking.
+        # purpose (agent, answer, citation_correction, answer_language, ...)
+        # selects billing and keeps short utility calls deterministic.
         # on_text, when given, receives the visible text as it is generated
         # (a draft: the caller still checks the whole reply).
         is_light = purpose in LIGHT_PURPOSES

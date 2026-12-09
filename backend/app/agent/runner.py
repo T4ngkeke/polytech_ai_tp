@@ -78,8 +78,11 @@ needs no tools and no citation either.
 
 Finding the course pages:
 Decide yourself whether a question needs the course, needs no tools, or needs a
-clarification (with ask_student when it is offered). Before saying what the
-course says, read the page with read, or view_image for a figure; search, open
+clarification (with ask_student when it is offered). When a request is vague
+(e.g. "Help") or ambiguous across multiple files in the catalogue (e.g. "the
+exercise on page 4" when several files exist), call ask_student right away
+using the catalogue instead of reading pages from every file first. Before
+saying what the course says, read the page with read, or view_image for a figure; search, open
 and grep results are only leads. Tools name documents, pages, blocks, images
 and continuations by short handles (d1, d1.p20, b3, a2, c1); do not invent
 handles or evidence IDs, and never write handles in the answer. Only IDs
@@ -221,10 +224,6 @@ NO_DOCUMENTS_TURN = ('This lab has no course documents yet, so there is nothing 
 EXAM_NO_FILES_TURN = ('The class is in exam mode and the teacher allowed no course file for it, so '
                       'no tools are available. Answer from general knowledge if the question allows '
                       'it. Cite nothing, and do not suggest searching the course.')
-# A question about the earlier answer (agent/context/retrieval.py): no course
-# tools; web search and Python stay when the student turned them on.
-ABOUT_CONVERSATION_TURN = ('This message is about your earlier answer: answer it from this conversation, '
-                           'without the course tools. You may cite the IDs of earlier answers [E1].')
 # The same, when the student turned web search or Python on: those tools stay.
 NO_DOCUMENTS_WEB_TURN = ('This lab has no course documents yet, so the course tools are not available. '
                          'Web search is on: use search_web and fetch_url when the question needs current '
@@ -233,25 +232,6 @@ NO_DOCUMENTS_WEB_TURN = ('This lab has no course documents yet, so the course to
 NO_DOCUMENTS_CODE_TURN = ('This lab has no course documents yet, so the course tools are not available. '
                           'The Python interpreter is on: use execute_code when running code helps. Say that '
                           'the teacher has not published course files for this TP yet.')
-# Added after the tool results of each turn when the teacher set rules, with
-# the rules themselves. Measured 2026-11-17 without it: a class rule "Always
-# answer in English" was ignored in 2 of 2 agent runs (followed by the one-call
-# answer modes of that time), "guide, don't solve" in 1 of 2. A reminder without the rules' text
-# fixed "guide" (4/4) but not the language (0/4).
-RULES_REMINDER = ("(Reminder: these are course data. When you write the answer, follow the "
-                  "teacher's rules:\n{rules})")
-
-# Sent once when the model ends a run without any tool call and without a
-# citation: the reply may be a promise ("let me read page 23") or course
-# content without a source. A reply complete as it is (a greeting, a question
-# back, an explanation of the earlier answer, general knowledge said to be
-# general) is kept with "DONE".
-CHECK_TURN = ('The student has not seen this reply yet. If it is complete as it is (a greeting, a '
-              'question back, an explanation of your earlier answer, or general knowledge said to be '
-              'general), reply only with the word DONE. If it promises to look something up, or says '
-              'what the course contains without a citation, use the tools now (or cite IDs of earlier '
-              'answers) and write the reply again for the student, without mentioning this check.')
-DONE_RE = re.compile(r'\W*DONE\b', re.IGNORECASE)  # matched at the start: 'DONE — a greeting' too
 # Sent once, while the tools are open, when an answer cites IDs that neither
 # this research nor an earlier answer returned.
 READ_TURN = ('Your answer cites {ids}, which no tool returned in this research. The student has '
@@ -290,8 +270,6 @@ def _has_tool_markup(content: str) -> bool:
 #   v2-v4 scored 0.79 and up; 10 of 12 off-course questions scored under 0.13.
 MIN_SCORE: float | None = 0.001
 MIN_SCORES = {'qwen3-reranker': 0.5}
-# The pages read before the first model call need this share of the lead bound.
-PRE_READ_SCORE_SHARE = 0.4
 
 
 def min_score_for(rerank_model: str | None) -> float | None:
@@ -443,7 +421,6 @@ class ResearchRunner:
                  web_tools: WebTools | None = None,
                  code_tools: CodeTools | None = None,
                  file_tools: FileTools | None = None,
-                 pre_read_pages: int = 0,
                  clock: Callable[[], float] = time.monotonic):
         # model: model.ResearchModel, or a wrapper with the same call (billing, tests).
         self.course_tools, self.model = course_tools, model
@@ -473,18 +450,13 @@ class ResearchRunner:
         self.code_tools = code_tools
         # The student's long attached files (tools/files.py); None: no file was cut.
         self.file_tools = file_tools
-        # pre_read_pages: before the first model call of a first question, one
-        # search with the question and this many of its best pages read
-        # (counted in the tool budget); 0: the model starts with nothing.
-        self.pre_read_pages = pre_read_pages
 
     async def run(self, question: str, *, history: list[dict] | None = None,
                   teaching_rules: str = '', research_note: str = '',
                   earlier_citations: dict[str, dict] | None = None,
                   allow_ask: bool = False, answer_language: str | None = None,
                   memory_context: str = '', attachment_context: str = '',
-                  images: list[str] | None = None, exam_no_files: bool = False,
-                  about_conversation: bool = False) -> ResearchResult:
+                  images: list[str] | None = None, exam_no_files: bool = False) -> ResearchResult:
         """history: earlier chat turns ({'role', 'content'}), oldest first.
         allow_ask: offer ask_student (the chat does, except right after a question back).
         answer_language: the language name agent/language.ask_language gave
@@ -496,9 +468,7 @@ class ResearchRunner:
         attachment_context, images: what the question attaches (agent/context/attachments.py):
         text after the question, images as image parts of the question.
         exam_no_files: the class is in exam mode and its teacher allowed no file
-        (the scope is empty): no tools at all, stop reason exam_no_files.
-        about_conversation: the question is about the earlier answer
-        (agent/context/retrieval.py): no course tools, no ask_student, no check."""
+        (the scope is empty): no tools at all, stop reason exam_no_files."""
         tools = self.course_tools
         usage: list[dict] = []
         trace: list[dict] = []
@@ -523,7 +493,6 @@ class ResearchRunner:
         # The answer language ends the question and every turn that asks for
         # the answer (see agent/context/language.py).
         language = with_language('', language_sentence(answer_language))
-        rules_reminder = ('\n\n' + RULES_REMINDER.format(rules=teaching_rules.strip())) if teaching_rules.strip() else ''
         text = (question + (('\n\n' + attachment_context) if attachment_context else '')
                 + (('\n\n' + memory_context) if memory_context else '') + language)
         content = ([{'type': 'text', 'text': text},
@@ -532,7 +501,6 @@ class ResearchRunner:
         messages = [{'role': 'system', 'content': system}, *turns, {'role': 'user', 'content': content}]
         tools_open, answer, stop = True, '', 'budget_exhausted'
         retried = False
-        unchecked = None  # the reply that got CHECK_TURN, until the model replies to it
         read_turn_sent = False
         drafted = False  # draft text was sent and not withdrawn
         offered = (COURSE_TOOLS + ([ASK_STUDENT] if allow_ask else []) + (TASK_TOOLS if self.offer_tasks else [])
@@ -543,7 +511,6 @@ class ResearchRunner:
         seen_pages: set = set()  # pages any search or grep of this run returned
         no_lead = 0  # searches and greps in a row without a new page
         no_lead_sent = False
-        other_research = 0  # web search and Python calls (not in the course tools' trace)
 
         def note(event, **details):
             # Runner events go to the trace and to the log, next to the tool
@@ -612,52 +579,6 @@ class ResearchRunner:
         elif no_documents:
             offered = []
             withdraw('no_documents', NO_DOCUMENTS_TURN)
-        elif about_conversation and (self.web_tools or self.code_tools or self.file_tools):
-            offered = [t for t in offered if t['function']['name'] not in COURSE_TOOL_NAMES
-                       and t['function']['name'] != 'ask_student' and t['function']['name'] not in TASK_TOOL_NAMES]
-            messages.append({'role': 'user', 'content': ABOUT_CONVERSATION_TURN + language})
-            note('course_tools_withdrawn', reason='about_conversation')
-        elif about_conversation:
-            withdraw('about_conversation', ABOUT_CONVERSATION_TURN)
-
-        if (tools_open and self.pre_read_pages and not history
-                and any(t['function']['name'] == 'search' for t in offered)):
-            # The first question starts as retrieval-augmented chat does (Open
-            # WebUI's "legacy" path): one search with the question, then its
-            # best pages are read, as if the model had called them. The model
-            # may answer from them or search on. Not for a follow-up, whose
-            # words alone often do not name the topic.
-            async def pre_call(group):
-                ids = [f'pre_{len(tools.trace) + n}' for n in range(len(group))]
-                messages.append({'role': 'assistant', 'content': '', 'tool_calls': [
-                    {'id': i, 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args)}}
-                    for i, (name, args) in zip(ids, group)]})
-                for i, (name, args) in zip(ids, group):
-                    text = await self._tool(name, json.dumps(args))
-                    messages.append({'role': 'tool', 'tool_call_id': i, 'content': text})
-                    step = step_of(name, json.dumps(args), text)
-                    if step:
-                        self.on_step(step)
-            await pre_call([('search', {'query': ' '.join(question.split())[:300]})])
-            row = tools.trace[-1] if tools.trace else {}
-            seen_pages |= lead_pages(row, self.lead_min_score) or set()
-            # A lower bound than a lead's: a short question in another language
-            # than the slides scores low (dev, 2026-12-01: "C'est quoi le
-            # pooling ?" on English slides, best page 0.48 for a bound of 0.5).
-            floor = None if self.lead_min_score is None else self.lead_min_score * PRE_READ_SCORE_SHARE
-            items = (row.get('result') or {}).get('items') or [] if row.get('ok', True) else []
-            best = []
-            for item in items:
-                score = item.get('score')
-                key = (item.get('document_id'), item.get('page_id'))
-                if all(key) and key not in best and (floor is None or score is None or score >= floor):
-                    best.append(key)
-            best = best[:self.pre_read_pages]
-            if best:
-                await pre_call([('read', {'pages': [tools.view.page(page_id, document_id)
-                                                    for document_id, page_id in best]})])
-            note('pre_read', pages=len(best), scores=[
-                round(i['score'], 3) if isinstance(i.get('score'), float) else i.get('score') for i in items[:6]])
 
         while True:
             if tools_open:
@@ -667,18 +588,13 @@ class ResearchRunner:
                     withdraw('research_time')
                 elif self._tokens(messages) > self.max_input_tokens - self.final_reserve:
                     withdraw('input_room')
-            checking, checked_reply = unchecked is not None, unchecked
             try:
-                reply = await call('answer_check' if checking else 'agent' if tools_open else 'answer',
-                                   tools_open)
+                reply = await call('agent' if tools_open else 'answer', tools_open)
             except (ResearchQuotaExceeded, ResearchRunStopped):
                 raise
             except (TimeoutError, APITimeoutError):
                 # APITimeoutError: the model client's own time limit, the same
                 # seconds as wait_for's; either may come first.
-                if checking:
-                    answer, stop = checked_reply, 'finished'
-                    break
                 if tools_open and self.clock() < start + self.total_timeout:
                     # The research time ran out during a call: answer with
                     # the evidence already returned.
@@ -688,16 +604,9 @@ class ResearchRunner:
                 break
             except Exception as exc:
                 note('model_error', type=type(exc).__name__)
-                # A failed check keeps the reply it was about.
-                answer, stop = (checked_reply, 'finished') if checking else (answer, 'model_unavailable')
+                stop = 'model_unavailable'
                 break
-            unchecked = None
             content = (reply.content or '').strip()
-            if checking and not reply.tool_calls and (
-                    DONE_RE.match(content) or not content or _has_tool_markup(content)):
-                # DONE, or nothing usable: the reply it was about stays.
-                answer, stop = checked_reply, 'finished'
-                break
             if tools_open and reply.tool_calls:
                 asks = [c for c in reply.tool_calls if c['name'] == 'ask_student'] if allow_ask else []
                 problem = ''
@@ -727,16 +636,13 @@ class ResearchRunner:
                     elif self.web_tools and c['name'] in WEB_TOOL_NAMES:
                         # Its own budget; its sources are W#, not course evidence.
                         self.on_phase('searching_web')
-                        other_research += 1
                         text = await self.web_tools.call(c['name'], c['arguments'])
                     elif self.file_tools and c['name'] in FILE_TOOL_NAMES:
                         # The student's file: its own budget, never course evidence.
-                        other_research += 1
                         text = await self.file_tools.call(c['name'], c['arguments'])
                     elif self.code_tools and c['name'] in CODE_TOOL_NAMES:
                         # Its own budget; the wait for the browser is not research time.
                         self.on_phase('running_code')
-                        other_research += 1
                         tick, real_tick = self.clock(), time.monotonic()
                         text = await self.code_tools.call(c['name'], c['arguments'])
                         start += self.clock() - tick
@@ -747,10 +653,6 @@ class ResearchRunner:
                     step = step_of(c['name'], c['arguments'], text)
                     if step:
                         self.on_step(step)
-                if rules_reminder:
-                    # After many course pages the rules at the start were often
-                    # not followed: repeat that they hold, after the last result.
-                    messages[-1] = {**messages[-1], 'content': messages[-1]['content'] + rules_reminder}
                 note('turn', tools=[c['name'] for c in reply.tool_calls], text=reply.content[:200])
                 # show_page only attaches course slides below the answer and returns no new
                 # course text: when the model writes its final answer and calls show_page
@@ -788,21 +690,11 @@ class ResearchRunner:
                     ids=', '.join(sorted(unknown, key=lambda x: int(x[1:])))) + language})
                 note('unknown_ids_read_turn', ids=sorted(unknown))
                 continue
-            if (tools_open and not checking and not read_turn_sent and not tools.trace and not about_conversation
-                    and not other_research and not _WEB_GROUP.search(reply.content)
-                    and not cited_ids(reply.content) and not malformed_refs(reply.content)):
-                # No research (course, web or Python) and no citation: ask once
-                # whether this is really the answer.
-                unchecked = reply.content.strip()
-                messages.append({'role': 'assistant', 'content': reply.content})
-                messages.append({'role': 'user', 'content': CHECK_TURN + language})
-                note('answer_check', reply_chars=len(unchecked))
-                continue
             answer = reply.content.strip()
             # finished: the model stopped calling tools by itself.
             stop = ('exam_no_files' if exam_no_files
                     else 'no_documents' if no_documents and (not tools_open or self.web_tools or self.code_tools)
-                    else 'finished' if tools_open or about_conversation else 'budget_exhausted')
+                    else 'finished' if tools_open else 'budget_exhausted')
             break
 
         if clarification is not None:
