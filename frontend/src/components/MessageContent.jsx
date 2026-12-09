@@ -37,7 +37,9 @@ import rehypeKatex from 'rehype-katex';
 import { displayMathOnOwnLines } from '../lib/displayMath.js';
 import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism-async';
 import oneDark from 'react-syntax-highlighter/dist/esm/styles/prism/one-dark';
+import katex from 'katex';
 import { outputParts } from '../lib/python';
+import { excerptParts } from '../lib/citations';
 import { usePageImage } from '../lib/sourcePdf';
 import { useT } from '../lib/i18n';
 import 'katex/dist/katex.min.css';
@@ -126,6 +128,27 @@ function hostOf(url) {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; }
 }
 
+/** Clean citation hover excerpt: HTML stripped, inline LaTeX rendered via KaTeX. */
+function ExcerptText({ text }) {
+  const parts = useMemo(() => excerptParts(text), [text]);
+  if (!parts.length) return null;
+  return (
+    <p className="mt-1 line-clamp-3 text-[11.5px] leading-snug text-cream-secondary">
+      {parts.map((part, idx) => (part.type === 'math' ? (
+        <span
+          key={idx}
+          className="inline-block align-baseline"
+          dangerouslySetInnerHTML={{
+            __html: katex.renderToString(part.value, { throwOnError: false, displayMode: false }),
+          }}
+        />
+      ) : (
+        <span key={idx}>{part.value}</span>
+      )))}
+    </p>
+  );
+}
+
 /** Citation pill with an instant hover preview card (slide thumbnail + excerpt); click opens SourcePanel. */
 function CitePill({ ids, info, onCite, fallback }) {
   const t = useT();
@@ -199,9 +222,7 @@ function CitePill({ ids, info, onCite, fallback }) {
             <span className="truncate">{info.filename}</span>
             <span className="shrink-0 rounded bg-ink-surface px-1.5 py-0.5 text-[11px] text-cyan">p.{info.page}</span>
           </div>
-          {info.text && (
-            <p className="mt-1 line-clamp-3 text-[11.5px] leading-snug text-cream-secondary">{info.text}</p>
-          )}
+          {info.text && <ExcerptText text={info.text} />}
           <div className="mt-1.5 text-[11px] text-cream-muted">{t('cite.clickToOpen')}</div>
         </div>,
         document.body,

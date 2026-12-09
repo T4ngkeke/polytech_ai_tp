@@ -18,6 +18,7 @@ const S = {
   'p.login.failed': { zh: '登录失败', fr: 'Échec de la connexion', en: 'Login failed' },
   'p.login.failedRetry': { zh: '登录失败，请再试一次。', fr: 'Échec de la connexion. Réessayez.', en: 'Login failed. Please try again.' },
   'p.login.welcome': { zh: '欢迎回来。', fr: 'Bon retour.', en: 'Welcome back.' },
+  'p.login.welcomeNew': { zh: '欢迎使用 Edu-LLM。', fr: 'Bienvenue sur Edu-LLM.', en: 'Welcome to Edu-LLM.' },
   'p.login.newStudent': { zh: '新同学？', fr: 'Nouvel étudiant ?', en: 'New student?' },
   'p.login.create': { zh: '创建账户', fr: 'Créer un compte', en: 'Create an account' },
 

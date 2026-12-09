@@ -368,7 +368,7 @@ export const Answer = memo(function Answer({ answer, live, isLast, sessionId, on
       filename: c.filename,
       page,
       badge: formatCiteBadge({ filename: c.filename, page }, multiDoc),
-      text: (c.text || c.snippet || '').slice(0, 160),
+      text: (c.text || c.snippet || '').slice(0, 320),
       documentId: c.available ? c.document_id : null,
       revisionId: c.available ? c.revision_id : null,
       sessionId: c.available ? sessionId : null,

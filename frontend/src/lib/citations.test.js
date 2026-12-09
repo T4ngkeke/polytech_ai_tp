@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  distinctImages, formatAnswerForCopy, formatCiteBadge, groupCitations, labelRange,
+  distinctImages, excerptParts, formatAnswerForCopy, formatCiteBadge, groupCitations, labelRange,
   linkCitations, linkWeb, pageHighlights,
 } from './citations.js';
 
@@ -135,4 +135,18 @@ test('copied answer expands [E#] into readable pages and appends a Sources foote
     formatAnswerForCopy('Voir [E1] et [E2].', multi),
     'Voir (CM1.pdf, p.5) et (TP2.pdf, p.12).\n\nSources:\n- CM1.pdf: p.5\n- TP2.pdf: p.12',
   );
+});
+
+test('excerptParts strips raw HTML tags and isolates inline LaTeX math for hover cards', () => {
+  const parts = excerptParts("<sup>■</sup> Le torseur de cohésion en G lorsque l'on étudie $( \\mathsf { E } _ { 1 } )$ est noté");
+  assert.deepEqual(parts, [
+    { type: 'text', value: "Le torseur de cohésion en G lorsque l'on étudie " },
+    { type: 'math', value: '( \\mathsf { E } _ { 1 } )' },
+    { type: 'text', value: ' est noté' },
+  ]);
+  assert.deepEqual(excerptParts('Formule \\(a+b\\) et suite $x + \\frac{1'), [
+    { type: 'text', value: 'Formule ' },
+    { type: 'math', value: 'a+b' },
+    { type: 'text', value: ' et suite…' },
+  ]);
 });

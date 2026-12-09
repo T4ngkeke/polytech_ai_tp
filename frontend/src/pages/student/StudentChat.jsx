@@ -109,7 +109,11 @@ export default function StudentChat() {
   const restoredRef = useRef(false);
   const { onScroll, update: updateScroll, follow } = useChatScroll(listRef);
 
-  useEffect(() => { if (!tourSeen) setTourOpen(true); }, [tourSeen]);
+  // Wait until the student has joined a class and entered a lab so every tour
+  // spotlight target (sessions, "+" menu, composer) actually exists on screen.
+  useEffect(() => {
+    if (!tourSeen && activeLabId) setTourOpen(true);
+  }, [tourSeen, activeLabId]);
   useEffect(() => { preloadContent(); }, []);
 
   // ── Classes, labs, usage ──

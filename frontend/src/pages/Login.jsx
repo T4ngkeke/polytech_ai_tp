@@ -42,8 +42,9 @@ export default function Login() {
 
       const { access_token } = await res.json();
       const role = await login(access_token);
+      const isFirstLogin = !useAuthStore.getState().tourSeen;
       const target = DEFAULT_ROUTES[role] || '/chat';
-      toast.success(t('p.login.welcome'));
+      toast.success(t(isFirstLogin ? 'p.login.welcomeNew' : 'p.login.welcome'));
       navigate(target, { replace: true });
     } catch (err) {
       setError(err.message || t('p.login.failedRetry'));

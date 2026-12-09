@@ -178,3 +178,79 @@ export function pageHighlights(citations = [], pageNo, focusLabels = null) {
   }
   return [...boxes.values()];
 }
+
+const HTML_ENTITIES = {
+  '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&apos;': "'",
+};
+
+/**
+ * Clean a raw PDF/MinerU passage excerpt for a compact hover card:
+ * strip HTML tags (including bullet-only <sup>■</sup>), decode entities,
+ * normalize \(...\)/\[...\] to $...$, and split into text + math segments
+ * so inline formulas render via KaTeX without leaking raw markup.
+ */
+export function excerptParts(raw, maxChars = 180) {
+  if (!raw || typeof raw !== 'string') return [];
+  let text = raw
+    // Drop decorative bullets wrapped in <sup>/<sub> (e.g. <sup>■</sup>)
+    .replace(/<(?:sup|sub)[^>]*>\s*[■▪•●◆◇□▫\-–—*]+\s*<\/(?:sup|sub)>/gi, ' ')
+    // Turn line/cell boundaries into spaces before stripping remaining tags
+    .replace(/<(?:br\s*\/?|\/(?:p|div|li|tr|td|th|h[1-6]))>/gi, ' ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&(nbsp|amp|lt|gt|quot|#39|apos);/gi, (m) => HTML_ENTITIES[m.toLowerCase()] || m)
+    // Normalize LaTeX \(...\) and \[...\] delimiters to $...$
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_, inner) => `$${inner.trim()}$`)
+    .replace(/\\\(([\s\S]*?)\\\)/g, (_, inner) => `$${inner.trim()}$`)
+    // Collapse $$...$$ into inline $...$ inside a compact tooltip
+    .replace(/\$\$([\s\S]*?)\$\$/g, (_, inner) => `$${inner.trim()}$`)
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!text) return [];
+
+  // Tokenize balanced $...$ math segments; drop any dangling half-cut trailing $...
+  const parts = [];
+  const mathRe = /\$([^$\n]+?)\$/g;
+  let last = 0;
+  let visible = 0;
+  let truncated = false;
+
+  const pushText = (chunk) => {
+    if (!chunk || truncated) return;
+    const room = maxChars - visible;
+    if (room <= 0) { truncated = true; return; }
+    if (chunk.length <= room) {
+      parts.push({ type: 'text', value: chunk });
+      visible += chunk.length;
+    } else {
+      parts.push({ type: 'text', value: `${chunk.slice(0, room).trimEnd()}…` });
+      visible = maxChars;
+      truncated = true;
+    }
+  };
+
+  let match;
+  while ((match = mathRe.exec(text)) !== null) {
+    pushText(text.slice(last, match.index));
+    if (truncated) break;
+    const formula = match[1].trim();
+    if (formula) {
+      parts.push({ type: 'math', value: formula });
+      visible += Math.min(formula.length, 12);
+    }
+    last = match.index + match[0].length;
+    if (visible >= maxChars) { truncated = true; break; }
+  }
+
+  if (!truncated && last < text.length) {
+    let tail = text.slice(last);
+    // If raw input was pre-sliced mid-formula, strip the broken trailing "$..." cleanly.
+    const orphanDollar = tail.indexOf('$');
+    if (orphanDollar !== -1) {
+      tail = tail.slice(0, orphanDollar).trimEnd();
+      if (tail) tail += '…';
+    }
+    pushText(tail);
+  }
+  return parts;
+}
