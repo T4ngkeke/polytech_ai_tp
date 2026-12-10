@@ -52,10 +52,10 @@ export default function TestDrivePanel({ lab, labName, examMode = false }) {
   }, [labId, reset]);
   useEffect(() => {
     setTools((list) => {
-      const kept = list.filter((k) => features[k] && !examMode);
+      const kept = list.filter((k) => features[k]);
       return kept.length === list.length ? list : kept;
     });
-  }, [features, examMode]);
+  }, [features]);
 
   const start = useCallback(async () => {
     setStarting(true);

@@ -47,13 +47,13 @@ export default function Thread({ chat, sessionId, features = {}, examMode = fals
               <div data-latest-answer={isLast ? '' : undefined}>
                 <Answer answer={answer} live={live} isLast={isLast && index === turn.current}
                   sessionId={sessionId} onOpenSource={onOpenSource}
-                  canRunCode={!!features.code && !examMode && pythonOn}
+                  canRunCode={!!features.code && pythonOn}
                   rateable={rate && !streamedIds.current.has(answer.id)}
                   onPick={isLast && !streaming ? (option) => send(option) : null}
                   onType={() => inputRef?.current?.focus()}
                   onRegenerate={idle ? again() : null}
                   onSearchCourse={idle ? () => send(t('ask.searchCourse')) : null}
-                  onDeep={idle && features.deep && !examMode ? again({ toolsOverride: ['deep'] }) : null}
+                  onDeep={idle && features.deep ? again({ toolsOverride: ['deep'] }) : null}
                   onAskAgain={idle ? again() : null}
                   onFollowUp={(text) => send(text)} />
               </div>

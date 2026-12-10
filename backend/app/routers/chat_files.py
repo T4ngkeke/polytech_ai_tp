@@ -55,7 +55,8 @@ async def _lab_for_upload(db: AsyncSession, lab_id: uuid.UUID, user: User) -> La
         raise HTTPException(status.HTTP_403_FORBIDDEN, "not_member")
     if not lab.is_active:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "lab_locked")
-    allowed = feature_service.effective(cls.features, lab.feature_overrides, exam_mode=cls.exam_mode)
+    allowed = feature_service.effective(
+        cls.features, lab.feature_overrides, exam_mode=cls.exam_mode, exam_stored=cls.exam_features)
     if not allowed["upload"]:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "feature_off")
     return lab

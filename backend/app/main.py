@@ -64,8 +64,9 @@ async def lifespan(app: FastAPI):  # noqa: ARG001
                             ("rule_items", "source"), ("quota_reset_requests", "outcome"),
                             # M4-O
                             ("users", "must_change_password"),
-                            # M5-C
-                            ("classes", "exam_mode_since")]
+                            # M5-C, M5-F
+                            ("classes", "exam_mode_since"),
+                            ("classes", "exam_features")]
         def needs_migration(sync_conn):
             inspector = inspect(sync_conn)
             return any(inspector.has_table(table) and column not in {

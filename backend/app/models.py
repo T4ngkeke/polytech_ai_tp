@@ -277,14 +277,15 @@ class Class(Base):
     invite_code: Mapped[str] = mapped_column(String(6), unique=True, nullable=False, index=True)
     is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # Exam mode: only the files allowed in the exam (documents.exam_allowed); with
-    # none the agent answers without the course. Web, Python, uploads, deep: off.
+    # none the agent answers without the course. Tools follow exam_features (default off).
     exam_mode: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default='false')
     # When exam mode was turned on: students do not see the conversations they
     # started before it while it lasts (session_service.visible_in_exam). M5-C.
     exam_mode_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # What students may use (services/feature_service.py): upload, web, code, deep.
-    # A missing key means on.
+    # What students may use (services/feature_service.py): upload, web, server_code, code, deep.
+    # A missing key means on for normal sessions, and off for exam_features.
     features: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict, server_default='{}')
+    exam_features: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict, server_default='{}')
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
     )

@@ -181,11 +181,28 @@ async def set_class_features(
     teacher: User = Depends(require_teacher),
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> ClassResponse:
-    """Switch some features of a class on or off (upload, web, code, deep);
-    the ones left out keep their value. Labs may choose otherwise
-    (PUT /labs/{id}/features); exam mode turns them all off."""
+    """Switch some features of a class on or off (upload, web, server_code,
+    code, deep); the ones left out keep their value. Labs may choose otherwise
+    (PUT /labs/{id}/features); exam mode uses exam_features instead."""
     cls = await _verify_class_ownership(db, class_id, teacher)
     cls.features = feature_service.updated_class(cls.features, body.model_dump(exclude_none=True))
+    await db.commit()
+    await db.refresh(cls)
+    return ClassResponse.model_validate(cls)
+
+
+@router.put("/classes/{class_id}/exam-features", response_model=ClassResponse)
+async def set_exam_features(
+    class_id: uuid.UUID,
+    body: ClassFeaturesRequest,
+    teacher: User = Depends(require_teacher),
+    db: AsyncSession = Depends(get_db, scope="function"),
+) -> ClassResponse:
+    """Choose which tools stay allowed during exam mode (default all off)."""
+    cls = await _verify_class_ownership(db, class_id, teacher)
+    cls.exam_features = feature_service.updated_exam(
+        cls.exam_features, body.model_dump(exclude_none=True)
+    )
     await db.commit()
     await db.refresh(cls)
     return ClassResponse.model_validate(cls)

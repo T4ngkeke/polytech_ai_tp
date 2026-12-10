@@ -14,15 +14,15 @@ export const TOURS = {
     { target: 'classes', nav: true, title: 'Pick a TP', text: 'Your classes and their TPs. Pick a TP: each one has its own course files.' },
     { target: 'sessions', nav: true, title: 'Conversations', text: 'Each conversation is saved. Start a new one for a new topic. Your teacher can read them.' },
     { target: 'plus', title: 'More', text: 'The + button: attach a file or a screenshot, and turn on web search, Python or deep research when your teacher allows them. The tutor decides by itself when to look in the course files.' },
-    { target: 'ask', title: 'Ask', text: 'Ask in any language. An answer cites the course: click [E1] or a page under the answer to open it.' },
+    { target: 'ask', title: 'Ask', text: 'Ask in any language. Page badges (e.g. p.15) show a preview on hover and open the original slide on click.' },
     { target: 'quota', nav: true, title: 'Your limits', text: 'How much you have used today and this week. A question that has started always finishes.' },
     { target: 'help', nav: true, title: 'Help', text: 'Open this tour again here at any time.' },
   ],
   teacher: [
     { title: 'Welcome', text: 'This short tour shows how to set up a class for your students. You can open it again with the ? button.' },
-    { target: 'new-class', nav: true, title: 'Create a class', text: 'Create a class. Students join it with its invite code, which you find in the class Settings.' },
+    { target: 'new-class', nav: true, title: 'Create a class', text: 'Create a class. Students join it with the 6-character invite code shown beside the class name.' },
     { target: 'classes', nav: true, title: 'Classes and TPs', text: 'A class has TPs (labs). Click a class or a TP to manage it; "+ Add Lab" adds a TP.' },
-    { target: 'tabs', title: 'Set up a class or a TP', text: 'Settings: invite code, exam mode and the files open during an exam. Rules: what the tutor must do. Documents: upload the course PDFs. Analytics: what students ask. In a TP, Test drive lets you try the tutor as a student.' },
+    { target: 'tabs', title: 'Set up a class or a TP', text: 'Settings: exam mode (allowed tools & files) and class features. Rules: what the tutor must do. Documents: upload the course PDFs. Analytics: what students ask. In a TP, Test drive lets you try the tutor as a student.' },
     { target: 'help', nav: true, title: 'Help', text: 'Open this tour again here at any time.' },
   ],
 };

@@ -45,8 +45,16 @@ const S = {
   'lab.locked': { zh: '老师已锁定这个实验', fr: "L'enseignant a verrouillé ce TP", en: 'The teacher locked this lab' },
   'lab.lockedBanner': { zh: '老师已锁定这个实验，暂时不能提问。以前的对话还可以看。', fr: "L'enseignant a verrouillé ce TP : pas de nouvelle question pour le moment. Les anciennes conversations restent lisibles.", en: 'The teacher locked this lab: no new questions for now. Earlier conversations can still be read.' },
   'exam.short': { zh: '考试模式', fr: 'Examen', en: 'Exam' },
-  'exam.bannerFiles': { zh: '考试模式：只能在老师允许的 {n} 个文件里查找。联网、Python 和上传已关闭。考试前的对话暂时隐藏。', fr: "Mode examen : recherche seulement dans {n} fichier(s) autorisé(s). Web, Python et envoi de fichiers sont fermés. Les conversations d’avant l’examen sont masquées.", en: 'Exam mode: search only in the {n} file(s) the teacher allowed. Web, Python and uploads are off. Conversations from before the exam are hidden.' },
-  'exam.bannerTest': { zh: '考试模式：只能在你允许的文件里查找；一个文件都没允许时，AI 不查课程，只按常识回答。联网、Python 和上传已关闭。', fr: "Mode examen : recherche seulement dans les fichiers autorisés ; sans fichier autorisé, l'assistant répond sans le cours. Web, Python et envoi de fichiers sont fermés.", en: 'Exam mode: search only in the allowed files; with none allowed, the tutor answers without the course. Web, Python and uploads are off.' },
+  'exam.bannerFiles': {
+    zh: '考试模式：只能在老师允许的 {n} 个文件里查找，仅老师勾定放行的工具可用，考前对话暂时隐藏。',
+    fr: 'Mode examen : recherche limitée aux {n} fichier(s) autorisé(s) et aux outils ouverts par l’enseignant. Les conversations d’avant l’examen sont masquées.',
+    en: 'Exam mode: search limited to the {n} allowed file(s) and exam-permitted tools. Pre-exam conversations are hidden.',
+  },
+  'exam.bannerTest': {
+    zh: '考试模式：只能在你允许的文件里查找（全不勾选时不查课程），工具按「考试期间允许的工具」生效。',
+    fr: "Mode examen : recherche limitée aux fichiers autorisés (sans fichier coché, l'assistant répond sans le cours) et aux outils choisis pour l'examen.",
+    en: 'Exam mode: search limited to allowed files (with none allowed, the tutor answers without the course) and the exam tools selected.',
+  },
   'exam.bannerNoFiles': { zh: '考试模式：老师没有开放任何文件，AI 不查课程，只按常识回答。考试前的对话暂时隐藏。', fr: "Mode examen : aucun fichier n'est ouvert, l'assistant répond sans le cours. Les conversations d’avant l’examen sont masquées.", en: 'Exam mode: no files are open, the tutor answers without the course. Conversations from before the exam are hidden.' },
 
   // Quota
@@ -275,11 +283,19 @@ const S = {
   'tour.plus.title': { zh: '"+" 菜单', fr: 'Le menu « + »', en: 'The "+" menu' },
   'tour.plus.text': { zh: '上传文件或截图，附上课程文件或以前的对话，打开联网搜索、Python 或深入研究（老师允许时）。', fr: 'Envoyez un fichier ou une capture, joignez un fichier du cours ou une conversation, activez le web, Python ou la recherche approfondie (si l’enseignant le permet).', en: 'Upload a file or a screenshot, attach a course file or an earlier conversation, turn on web search, Python or deep research (when the teacher allows it).' },
   'tour.ask.title': { zh: '提问和引用', fr: 'Questions et citations', en: 'Questions and citations' },
-  'tour.ask.text': { zh: '用任何语言提问。回答里的 E1、E2 是课程引用，点开就能看到原文那一页。', fr: 'Posez vos questions dans votre langue. E1, E2 dans la réponse sont des citations du cours : cliquez pour voir la page.', en: 'Ask in any language. E1, E2 in the answer are course citations: click to see the page.' },
+  'tour.ask.text': {
+    zh: '用任何语言提问。回答里的页码胶囊（如 p.15、p.23）可悬停预览，点开就能分屏看到课件原页。',
+    fr: 'Posez vos questions dans votre langue. Les pastilles (ex. p.15) se survolent pour un aperçu et s’ouvrent sur la vraie page du cours.',
+    en: 'Ask in any language. Page badges (e.g. p.15) preview on hover and click open to the original slide.',
+  },
   'tour.quota.title': { zh: '用量', fr: 'Utilisation', en: 'Usage' },
   'tour.quota.text': { zh: '今天和本周用了多少。已经开始的问题一定会回答完。', fr: "Ce que vous avez utilisé aujourd'hui et cette semaine. Une question commencée va toujours jusqu'au bout.", en: 'How much you used today and this week. A question that has started always finishes.' },
   'tour.help.title': { zh: '帮助', fr: 'Aide', en: 'Help' },
-  'tour.help.text': { zh: '设置、帮助和退出都在这里。随时可以重新打开这个引导。', fr: 'Paramètres, aide et déconnexion sont ici. Vous pouvez relancer ce tour à tout moment.', en: 'Settings, help and logout are here. You can open this tour again at any time.' },
+  'tour.help.text': {
+    zh: '设置、图文指南和退出都在这里，随时可以打开指南或重播界面引导。',
+    fr: 'Paramètres, guide illustré et déconnexion sont ici. Vous pouvez ouvrir le guide ou relancer ce tour à tout moment.',
+    en: 'Settings, the illustrated guide and logout are here. Open the guide or replay this tour anytime.',
+  },
 
   // Teacher
   'tab.settings': { zh: '设置', fr: 'Paramètres', en: 'Settings' },
@@ -292,7 +308,16 @@ const S = {
   'tab.testDrive': { zh: '试用', fr: 'Essai', en: 'Test drive' },
   'feat.title': { zh: '学生可以使用', fr: 'Ce que les étudiants peuvent utiliser', en: 'What students can use' },
   'feat.help': { zh: '对这个班的所有实验有效；每个实验也可以单独设置。', fr: 'Pour tous les TP de la classe ; chaque TP peut aussi avoir son propre choix.', en: 'For every lab of the class; each lab can also have its own choice.' },
-  'feat.examNote': { zh: '考试模式打开时，这些功能全部关闭。', fr: "En mode examen, tout est fermé.", en: 'In exam mode they are all off.' },
+  'feat.examNote': {
+    zh: '考试模式生效中：当前暂停使用下方平时设置，改用上方「考试期间允许的工具」，考完自动恢复。',
+    fr: "En pause pendant le mode examen : ce sont les outils d'examen ci-dessus qui s'appliquent. Vos réglages habituels seront rétablis à la fin.",
+    en: 'Paused during exam mode: the exam tools above apply instead. Your normal settings return automatically afterward.',
+  },
+  'feat.short.upload': { zh: '附件与截图', fr: 'Fichiers', en: 'Files' },
+  'feat.short.web': { zh: '联网搜索', fr: 'Web', en: 'Web search' },
+  'feat.short.server_code': { zh: 'AI Python', fr: 'Python IA', en: 'AI Python' },
+  'feat.short.code': { zh: '浏览器 Python', fr: 'Python navigateur', en: 'Browser Python' },
+  'feat.short.deep': { zh: '深度研究', fr: 'Approfondie', en: 'Deep research' },
   'feat.upload': { zh: '上传文件和截图', fr: 'Fichiers et captures', en: 'Files and screenshots' },
   'feat.upload.help': { zh: '学生可以上传图片、PDF、代码文件给助手看。', fr: "L'étudiant peut envoyer une image, un PDF ou un fichier de code.", en: 'Students can send an image, a PDF or a code file.' },
   'feat.web': { zh: '联网搜索', fr: 'Recherche web', en: 'Web search' },

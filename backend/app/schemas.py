@@ -13,7 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .services.feature_service import Override, class_features, lab_overrides
+from .services.feature_service import Override, class_features, exam_features, lab_overrides
 
 # ---------------------------------------------------------------------------
 # Shared enums (mirrors SQLAlchemy enums)
@@ -302,11 +302,17 @@ class ClassResponse(BaseModel):
     exam_mode: bool = False
     # What students may use (services/feature_service.py), every feature present.
     features: dict[str, bool] = Field(default_factory=lambda: class_features(None))
+    exam_features: dict[str, bool] = Field(default_factory=lambda: exam_features(None))
 
     @field_validator("features", mode="before")
     @classmethod
     def _all_features(cls, value):
         return class_features(value)
+
+    @field_validator("exam_features", mode="before")
+    @classmethod
+    def _all_exam_features(cls, value):
+        return exam_features(value)
 
 
 class AdminClassResponse(ClassResponse):

@@ -37,8 +37,12 @@ def test_the_lab_choice_wins_over_the_class_switch():
     assert out == {'upload': True, 'web': True, 'server_code': True, 'code': False, 'deep': True}
 
 
-def test_exam_mode_turns_everything_off():
+def test_exam_mode_defaults_everything_off_and_honors_exam_overrides():
+    assert fs.exam_features(None) == ALL_OFF
     assert fs.effective({}, {'web': 'on'}, exam_mode=True) == ALL_OFF
+    assert fs.effective({}, {'web': 'on'}, exam_mode=True, exam_stored={'server_code': True, 'code': True}) == {
+        **ALL_OFF, 'server_code': True, 'code': True}
+    assert fs.updated_exam({'server_code': True}, {'code': True}) == {**ALL_OFF, 'server_code': True, 'code': True}
 
 
 def test_updates_change_only_the_given_features():
@@ -73,10 +77,12 @@ async def seed(db_session: AsyncSession) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_a_new_class_has_every_feature_on(db_session, seed):
+async def test_a_new_class_has_every_feature_on_and_exam_features_off(db_session, seed):
     async with await make_client(db_session, seed['teacher']) as c:
         out = await c.post('/api/teacher/classes', json={'name': 'New'})
-    assert out.status_code == 201 and out.json()['features'] == ALL_ON
+    assert out.status_code == 201
+    assert out.json()['features'] == ALL_ON
+    assert out.json()['exam_features'] == ALL_OFF
 
 
 @pytest.mark.asyncio
@@ -155,11 +161,41 @@ async def test_chat_refuses_a_tool_that_is_off(db_session, seed):
 
 
 @pytest.mark.asyncio
-async def test_chat_refuses_every_tool_in_exam_mode(db_session, seed):
+async def test_chat_refuses_disallowed_tool_in_exam_mode_and_allows_enabled_exam_tool(db_session, seed):
     seed['class'].exam_mode = True
     await db_session.commit()
     out = await _ask(db_session, seed, ['deep'])
     assert out.status_code == 403 and out.json()['detail'] == 'feature_off'
+
+    # Teacher enables 'code' and 'server_code' for exam mode while keeping 'deep' off.
+    async with await make_client(db_session, seed['teacher']) as tc:
+        res = await tc.put(f"/api/teacher/classes/{seed['class'].id}/exam-features",
+                           json={'code': True, 'server_code': True})
+        assert res.status_code == 200
+        assert res.json()['exam_features'] == {**ALL_OFF, 'code': True, 'server_code': True}
+        # Unauthorized roles cannot change exam_features; unknown keys rejected.
+        bad = await tc.put(f"/api/teacher/classes/{seed['class'].id}/exam-features", json={'camera': True})
+        assert bad.status_code == 422
+
+    async with await make_client(db_session, seed['other']) as oc:
+        assert (await oc.put(f"/api/teacher/classes/{seed['class'].id}/exam-features", json={'web': True})).status_code == 403
+    async with await make_client(db_session, seed['student']) as sc:
+        assert (await sc.put(f"/api/teacher/classes/{seed['class'].id}/exam-features", json={'web': True})).status_code == 403
+        labs = (await sc.get(f"/api/student/classes/{seed['class'].id}/labs")).json()
+    assert labs[0]['features'] == {**ALL_OFF, 'code': True, 'server_code': True}
+
+    # Allowed exam tool ('code') passes the gate; disabled exam tool ('deep') still 403s.
+    assert (await _ask(db_session, seed, ['code'])).status_code != 403
+    assert (await _ask(db_session, seed, ['deep'])).status_code == 403
+
+    # Turning exam mode back off restores normal class/lab features untouched.
+    seed['class'].exam_mode = False
+    seed['class'].features = {'web': False}
+    seed['lab'].feature_overrides = {'deep': 'off'}
+    await db_session.commit()
+    async with await make_client(db_session, seed['student']) as sc:
+        labs = (await sc.get(f"/api/student/classes/{seed['class'].id}/labs")).json()
+    assert labs[0]['features'] == {**ALL_ON, 'web': False, 'deep': False}
 
 
 @pytest.mark.asyncio

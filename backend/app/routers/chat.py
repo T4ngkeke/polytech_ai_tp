@@ -258,10 +258,11 @@ async def _authorize_chat_request(
             await _refuse(db, user, lab_id, 'not_member', status.HTTP_403_FORBIDDEN,
                           "You are not a member of the class that owns this lab")
 
-    class_features, class_exam = (await db.execute(
-        select(Class.features, Class.exam_mode).where(Class.id == class_id))).one()
+    class_features, class_exam, class_exam_features = (await db.execute(
+        select(Class.features, Class.exam_mode, Class.exam_features).where(Class.id == class_id))).one()
     exam_mode = bool(class_exam)
-    allowed = feature_service.effective(class_features, lab.feature_overrides, exam_mode=exam_mode)
+    allowed = feature_service.effective(
+        class_features, lab.feature_overrides, exam_mode=exam_mode, exam_stored=class_exam_features)
 
     attachments: list[dict] = []
     if body.tools or body.attachments:

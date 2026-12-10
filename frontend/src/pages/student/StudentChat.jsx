@@ -151,10 +151,10 @@ export default function StudentChat() {
   // automatically; the student's `code` switch only controls browser-side Python.
   useEffect(() => {
     setTools((list) => {
-      const kept = list.filter((k) => features[k] && !examMode);
+      const kept = list.filter((k) => features[k]);
       return kept.length === list.length ? list : kept;
     });
-  }, [features, examMode]);
+  }, [features]);
 
   // ── The conversation (useChat: sending, stream events, Python runs, versions) ──
   const syncRef = useRef(null);
@@ -392,7 +392,7 @@ export default function StudentChat() {
       )}
 
       <main className="relative flex min-w-0 flex-1 flex-col"
-        onDragOver={(e) => { if (e.dataTransfer?.types?.includes('Files') && features.upload && !examMode) { e.preventDefault(); setDragging(true); } }}
+        onDragOver={(e) => { if (e.dataTransfer?.types?.includes('Files') && features.upload) { e.preventDefault(); setDragging(true); } }}
         onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
         onDrop={(e) => { e.preventDefault(); setDragging(false); composerRef.current?.addFiles(e.dataTransfer.files || []); }}>
         <header className="flex h-12 shrink-0 items-center gap-2 px-3">

@@ -131,7 +131,7 @@ const Composer = forwardRef(function Composer({
   const fileRef = useRef(null);
   useDismiss(menuRef, !!menu, () => setMenu(null));
   const length = messageLength(value);
-  const uploadOk = !!features?.upload && !examMode;
+  const uploadOk = !!features?.upload;
   const narrow = typeof window !== 'undefined' && window.innerWidth < 640;
 
   const upload = useCallback(async (file) => {
@@ -182,7 +182,7 @@ const Composer = forwardRef(function Composer({
     onSend(value, usable.map((c) => ({ kind: c.kind, id: c.id, name: c.name, size: c.size, thumb: c.thumb })));
     setChips([]);
   };
-  const toolOff = (key) => !features?.[key] || examMode;
+  const toolOff = (key) => !features?.[key];
   const placeholder = disabledReason ? t(`input.${disabledReason}`)
     : examMode ? t('input.exam') : t('input.placeholder');
 

@@ -13,20 +13,32 @@ import toast from 'react-hot-toast';
 import api from '../lib/api';
 import { useT } from '../lib/i18n';
 
-export default function ExamFiles({ classId, examMode }) {
+export default function ExamFiles({ classId, examMode, onSummaryChange }) {
   const t = useT();
   const [files, setFiles] = useState(null);
   const [saving, setSaving] = useState(false);
 
+  const reportSummary = useCallback((rows) => {
+    if (!onSummaryChange || !Array.isArray(rows)) return;
+    onSummaryChange({
+      openCount: rows.filter((f) => f.exam_allowed).length,
+      totalCount: rows.length,
+    });
+  }, [onSummaryChange]);
+
   const load = useCallback(() => {
-    api.get(`/api/teacher/classes/${classId}/exam-files`).then(setFiles).catch(() => setFiles([]));
-  }, [classId]);
+    api.get(`/api/teacher/classes/${classId}/exam-files`)
+      .then((rows) => { setFiles(rows); reportSummary(rows); })
+      .catch(() => { setFiles([]); reportSummary([]); });
+  }, [classId, reportSummary]);
   useEffect(() => { setFiles(null); load(); }, [load]);
 
   const save = async (ids) => {
     setSaving(true);
     try {
-      setFiles(await api.put(`/api/teacher/classes/${classId}/exam-files`, { document_ids: ids }));
+      const next = await api.put(`/api/teacher/classes/${classId}/exam-files`, { document_ids: ids });
+      setFiles(next);
+      reportSummary(next);
     } catch (err) {
       toast.error(err.message);
       load();

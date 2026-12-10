@@ -111,10 +111,16 @@ export default function Teacher() {
     setNavOpen(false);
   }, [classes]);
 
-  // A class changed on the server (exam mode): keep its labs, take the new fields.
+  // A class changed on the server (exam mode, features, exam_features): keep
+  // its labs and refresh their server-computed effective features.
   const handleClassChanged = useCallback((updated) => {
     setClasses((prev) => prev.map((c) => (c.id === updated.id ? { ...c, ...updated } : c)));
     setSelectedClass((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
+    api.get(`/api/teacher/classes/${updated.id}/labs`).then((labs) => {
+      setClasses((prev) => prev.map((c) => (c.id === updated.id ? { ...c, labs } : c)));
+      setSelectedClass((prev) => (prev && prev.id === updated.id ? { ...prev, labs } : prev));
+      setSelectedLab((prev) => (prev?.class_id === updated.id ? labs.find((l) => l.id === prev.id) || prev : prev));
+    }).catch(() => {});
   }, []);
 
   // A lab changed on the server (its features): keep it in the tree and the selection.

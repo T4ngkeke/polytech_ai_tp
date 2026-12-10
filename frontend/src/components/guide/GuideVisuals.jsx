@@ -1,9 +1,9 @@
 /**
  * GuideVisuals.jsx — theme-aware, trilingual UI schematics and zoomable real
- * screenshots embedded inside HelpCenterModal.
+ * screenshots with numbered interactive callout pins for HelpCenterModal.
  *
  * Schematics render with the app's own CSS tokens (ink-*, cream-*, cyan, gold)
- * so they always match light/dark mode and switch immediately between fr/en/zh.
+ * so they match both light and dark themes and switch cleanly between fr/en/zh.
  */
 import { useState } from 'react';
 import Icon from '../Icon';
@@ -13,9 +13,9 @@ import { pickLang } from './guideContent';
 
 function VisualFrame({ badge, title, children }) {
   return (
-    <div className="my-4 rounded-2xl border border-border-subtle bg-ink-base/70 p-4">
+    <div className="my-3.5 rounded-2xl border border-border-subtle bg-ink-base/70 p-3.5 sm:p-4">
       {(badge || title) && (
-        <div className="mb-3 flex items-center gap-2 text-[12px] font-medium text-cream-muted">
+        <div className="mb-2.5 flex items-center gap-2 text-[12px] font-medium text-cream-muted">
           {badge && (
             <span className="rounded-md bg-ink-surface px-1.5 py-0.5 text-[11px] font-semibold text-cyan">
               {badge}
@@ -152,24 +152,29 @@ function PythonSplitVisual({ lang }) {
 
 function ExamModeVisual({ lang }) {
   const items = [
-    { ok: false, label: { fr: 'Recherche web & envoi de fichiers', en: 'Web search & file uploads', zh: '联网搜索 & 上传附件' }, status: { fr: 'Bloqué', en: 'Blocked', zh: '强制关闭' } },
-    { ok: false, label: { fr: 'Cours non cochés (même anciennes citations)', en: 'Unchecked course PDFs (even old links)', zh: '未勾选课件（含历史引用）' }, status: { fr: 'Inaccessible', en: 'Blocked', zh: '禁止打开' } },
+    { ok: 'opt', label: { fr: 'Outils (Web, Python, Envois, Approfondie)', en: 'Tools (Web, Python, Uploads, Deep)', zh: '工具开关（联网 / Python / 上传 / 深度）' }, status: { fr: 'Fermés par défaut (au choix)', en: 'Off by default (toggle any)', zh: '默认全关，可逐项按需放行' } },
+    { ok: false, label: { fr: 'Cours non cochés & anciens fils', en: 'Unchecked PDFs & prior chats', zh: '未勾选课件 & 考前旧对话' }, status: { fr: 'Masqué / Fermé', en: 'Hidden / Closed', zh: '隐藏 / 禁看' } },
     { ok: true, label: { fr: 'Fichiers cochés dans la liste d’examen', en: 'Whitelisted exam files', zh: '已勾选的白名单课件' }, status: { fr: 'Autorisé', en: 'Allowed', zh: '允许查阅' } },
     { ok: true, label: { fr: 'Bandeau « Mode examen » + journal d’audit', en: 'Visible Exam banner + full audit log', zh: '考试横幅提示 + 全程审计记录' }, status: { fr: 'Actif', en: 'Active', zh: '自动开启' } },
   ];
   return (
     <VisualFrame
       badge="Exam"
-      title={pickLang({ fr: 'Effet immédiat du Mode examen sur toute la classe', en: 'Immediate effect of Exam Mode across the class', zh: '开启考试模式后的权限矩阵' }, lang)}
+      title={pickLang({ fr: 'Effet du Mode examen : isolation stricte + outils configurables', en: 'Exam Mode effect: strict isolation + configurable tools', zh: '考试模式效果：考场严格隔离 + 工具按需放行' }, lang)}
     >
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {items.map((it, i) => (
           <div key={i} className="flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-ink-raised px-3 py-2.5">
             <span className="flex items-center gap-2 text-[12.5px] text-cream">
-              <Icon name={it.ok ? 'check' : 'lock'} className={`h-4 w-4 shrink-0 ${it.ok ? 'text-cyan' : 'text-cream-muted'}`} />
+              <Icon
+                name={it.ok === true ? 'check' : it.ok === 'opt' ? 'settings' : 'lock'}
+                className={`h-4 w-4 shrink-0 ${it.ok === true ? 'text-cyan' : it.ok === 'opt' ? 'text-gold' : 'text-cream-muted'}`}
+              />
               {pickLang(it.label, lang)}
             </span>
-            <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${it.ok ? 'bg-cyan/15 text-cyan' : 'bg-ink-surface text-cream-muted'}`}>
+            <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+              it.ok === true ? 'bg-cyan/15 text-cyan' : it.ok === 'opt' ? 'bg-warn-soft text-gold' : 'bg-ink-surface text-cream-muted'
+            }`}>
               {pickLang(it.status, lang)}
             </span>
           </div>
@@ -208,66 +213,27 @@ function TeacherLoopVisual({ lang }) {
 function CitationHoverVisual({ lang }) {
   return (
     <VisualFrame
-      badge="p.23"
-      title={pickLang({ fr: 'Survol = aperçu instantané · Clic = PDF original surligné', en: 'Hover = instant preview · Click = highlighted PDF side panel', zh: '悬停看原文摘录 · 点击右侧分屏高亮原页' }, lang)}
+      badge="p.xx"
+      title={pickLang({ fr: 'Comment distinguer les sources dans une réponse ?', en: 'How to read source badges inside an answer', zh: '如何分辨回答中的出处标记？' }, lang)}
     >
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div className="rounded-xl border border-border-subtle bg-ink-raised p-3.5">
-          <div className="text-[11px] font-medium uppercase tracking-wide text-cream-muted">
-            {pickLang({ fr: 'Dans la réponse', en: 'Inside the answer', zh: '回答正文里' }, lang)}
-          </div>
-          <p className="mt-2 text-[13px] leading-relaxed text-cream">
-            {pickLang({
-              fr: 'Le torseur de cohésion représente les efforts intérieurs sur la coupure ',
-              en: 'The cohesion torsor represents the internal forces across the section ',
-              zh: '内力旋量表示假想截面上两侧的相互作用内力 ',
-            }, lang)}
-            <span className="inline-flex items-center rounded-md bg-cyan/15 px-1.5 py-0.5 font-mono text-[11.5px] font-semibold text-cyan">
-              p.23
-            </span>
-            .
-          </p>
-          <div className="mt-2.5 rounded-lg border border-cyan/30 bg-ink-base p-2.5 text-[12px] text-cream-secondary">
-            <div className="flex items-center justify-between text-[11px] font-medium text-cream">
-              <span>MECA511_CM1.pdf</span>
-              <span className="text-cyan">p.23</span>
-            </div>
-            <div className="mt-1 italic text-cream-muted">
-              {pickLang({
-                fr: '« Le torseur de cohésion en G lorsque l’on étudie (E₁) est noté {T_coh}… »',
-                en: '"The cohesion torsor at G when studying (E₁) is written {T_coh}…"',
-                zh: '「研究 (E₁) 时在 G 点的内力旋量记为 {T_coh}……」',
-              }, lang)}
-            </div>
-          </div>
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="flex items-start gap-2 rounded-xl border border-border-subtle bg-ink-raised p-3 text-[12.5px]">
+          <span className="mt-0.5 shrink-0 rounded bg-cyan/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-cyan">p.15</span>
+          <span className="text-cream">
+            {pickLang({ fr: 'Passage vérifié dans votre PDF (survol + clic).', en: 'Verified slide from your PDF (hover + click).', zh: '出自已核实课件原页（可悬停与点击分屏）。' }, lang)}
+          </span>
         </div>
-
-        <div className="flex flex-col justify-between rounded-xl border border-border-subtle bg-ink-raised p-3.5">
-          <div>
-            <div className="text-[11px] font-medium uppercase tracking-wide text-cream-muted">
-              {pickLang({ fr: 'Comment distinguer les sources ?', en: 'How to read source boundaries', zh: '如何分辨出处边界？' }, lang)}
-            </div>
-            <div className="mt-2.5 space-y-2 text-[12.5px]">
-              <div className="flex items-start gap-2">
-                <span className="mt-0.5 shrink-0 rounded bg-cyan/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-cyan">p.23</span>
-                <span className="text-cream">
-                  {pickLang({ fr: 'Passage lu et vérifié dans votre cours PDF.', en: 'Verified passage read directly from your course PDF.', zh: '直接出自助教已读取的课程 PDF 原页。' }, lang)}
-                </span>
-              </div>
-              <div className="flex items-start gap-2">
-                <span className="mt-0.5 shrink-0 rounded bg-ink-surface px-1.5 py-0.5 font-mono text-[11px] text-cream-secondary">[W1]</span>
-                <span className="text-cream-secondary">
-                  {pickLang({ fr: 'Source web externe (si recherche web activée).', en: 'External web source (when web search is enabled).', zh: '来自外部联网搜索结果（仅联网开启时）。' }, lang)}
-                </span>
-              </div>
-              <div className="flex items-start gap-2">
-                <span className="mt-0.5 shrink-0 rounded border border-dashed border-border-default px-1.5 py-0.5 text-[11px] text-cream-muted">—</span>
-                <span className="text-cream-muted">
-                  {pickLang({ fr: 'Sans pastille : explication générale à vérifier.', en: 'No badge: general explanation — double-check with slides.', zh: '无页码标记：模型通用解释，建议对照课件核实。' }, lang)}
-                </span>
-              </div>
-            </div>
-          </div>
+        <div className="flex items-start gap-2 rounded-xl border border-border-subtle bg-ink-raised p-3 text-[12.5px]">
+          <span className="mt-0.5 shrink-0 rounded bg-ink-surface px-1.5 py-0.5 font-mono text-[11px] text-cream-secondary">[W1]</span>
+          <span className="text-cream-secondary">
+            {pickLang({ fr: 'Source web externe (si recherche web autorisée).', en: 'External web source (when web search is enabled).', zh: '外部联网检索来源（仅联网开启时）。' }, lang)}
+          </span>
+        </div>
+        <div className="flex items-start gap-2 rounded-xl border border-border-subtle bg-ink-raised p-3 text-[12.5px]">
+          <span className="mt-0.5 shrink-0 rounded border border-dashed border-border-default px-1.5 py-0.5 text-[11px] text-cream-muted">—</span>
+          <span className="text-cream-muted">
+            {pickLang({ fr: 'Sans pastille : rappel général hors document.', en: 'No badge: general background explanation.', zh: '无页码标记：通用背景解释，可对照课件核实。' }, lang)}
+          </span>
         </div>
       </div>
     </VisualFrame>
@@ -276,15 +242,15 @@ function CitationHoverVisual({ lang }) {
 
 function StudentToolsVisual({ lang }) {
   const tools = [
-    { icon: 'deep', name: { fr: 'Réflexion approfondie', en: 'Deep thinking', zh: '深度思考' }, when: { fr: 'Exercices longs ou croisant plusieurs PDF', en: 'Multi-step or cross-document exercises', zh: '跨多份讲义的综合大题与推导' } },
-    { icon: 'globe', name: { fr: 'Recherche web', en: 'Web search', zh: '联网搜索' }, when: { fr: 'Docs de librairies, erreurs hors cours', en: 'External library docs & compiler errors', zh: '查外部库文档与课件外报错' } },
+    { icon: 'paperclip', name: { fr: 'Fichiers & captures', en: 'Files & screenshots', zh: '上传代码/截图' }, when: { fr: 'Glisser-déposer code, PDF ou photo d’énoncé', en: 'Drag & drop code, PDFs, or exercise photos', zh: '直接拖入代码、PDF 或题目截图' } },
+    { icon: 'globe', name: { fr: 'Recherche web', en: 'Web search', zh: '联网搜索' }, when: { fr: 'Docs de librairies, erreurs hors du cours', en: 'External API docs & compiler errors', zh: '查外部库文档与课件外报错' } },
     { icon: 'terminal', name: { fr: 'Python (navigateur)', en: 'Browser Python', zh: '浏览器 Python' }, when: { fr: 'Tester du code localement en 1 clic', en: 'Run snippets in-browser in 1 click', zh: '原地运行代码块验证输出' } },
-    { icon: 'paperclip', name: { fr: 'Fichiers & images', en: 'Files & images', zh: '上传代码/截图' }, when: { fr: 'Glisser-déposer code, PDF ou capture', en: 'Drag & drop code, PDF, or screenshots', zh: '拖入代码文件、PDF 或题目截图' } },
+    { icon: 'deep', name: { fr: 'Recherche approfondie', en: 'Deep research', zh: '深度研究' }, when: { fr: 'Problèmes longs ou multi-documents', en: 'Complex or cross-document exercises', zh: '跨多份讲义的综合大题与推导' } },
   ];
   return (
     <VisualFrame
       badge="+"
-      title={pickLang({ fr: 'Quand utiliser chaque option du menu « + » ?', en: 'When to use each option in the "+" menu', zh: '「+」菜单 4 项功能速查' }, lang)}
+      title={pickLang({ fr: 'Quand activer chaque option du menu « + » ?', en: 'When to use each option in the "+" menu', zh: '「+」菜单 4 项功能速查' }, lang)}
     >
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {tools.map((tool, i) => (
@@ -307,7 +273,7 @@ function SessionControlsVisual({ lang }) {
   const items = [
     { icon: 'stop', label: { fr: 'Stop immédiat', en: 'Instant stop', zh: '随时停止生成' }, desc: { fr: 'Interrompt sans bloquer la suite', en: 'Stops cleanly without locking chat', zh: '秒停且不阻塞下一次追问' } },
     { icon: 'pencil', label: { fr: 'Versions ‹ 1/2 ›', en: 'Versions ‹ 1/2 ›', zh: '多版本切换 ‹ 1/2 ›' }, desc: { fr: 'Modifier et comparer les réponses', en: 'Edit & compare previous replies', zh: '修改重问并保留旧版对比' } },
-    { icon: 'sparkles', label: { fr: 'Mémoire personnelle', en: 'Personal memory', zh: '个人记忆开关' }, desc: { fr: 'Paramètres › Personnel', en: 'Settings › Personal', zh: '设置 → 个人，可随时开关' } },
+    { icon: 'sparkles', label: { fr: 'Mémoire personnelle', en: 'Personal memory', zh: '个人记忆开关' }, desc: { fr: 'Paramètres › Personnalisation', en: 'Settings › Personal', zh: '设置 → 个性化，可随时开关' } },
     { icon: 'pulse', label: { fr: 'Demande de quota', en: 'Quota refill request', zh: '一键申请配额' }, desc: { fr: 'Notification directe à l’enseignant', en: 'Sent straight to your teacher', zh: '配额满时直接通知任课老师' } },
   ];
   return (
@@ -347,34 +313,108 @@ export function GuideVisual({ name, lang }) {
   return <Comp lang={lang} />;
 }
 
-/** Real UI screenshot card with click-to-zoom lightbox and graceful error fallback. */
-export function GuideScreenshot({ screenshot, lang, zoomHint, onZoom }) {
+/* ── Shared Callout Overlay & Numbered Legend ── */
+
+export function CalloutOverlay({ callouts, hoveredIdx, onHover }) {
+  if (!Array.isArray(callouts) || callouts.length === 0) return null;
+  return (
+    <div className="pointer-events-none absolute inset-0">
+      {callouts.map((c, idx) => {
+        const active = hoveredIdx === idx;
+        return (
+          <span
+            key={idx}
+            onMouseEnter={() => onHover?.(idx)}
+            onMouseLeave={() => onHover?.(null)}
+            style={{ left: `${c.x}%`, top: `${c.y}%` }}
+            className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded-full bg-cyan font-mono text-[12px] font-bold text-white ring-2 ring-white shadow-md transition-transform duration-150 ${
+              active ? 'scale-125 ring-[3px] z-20' : 'z-10'
+            }`}
+          >
+            {idx + 1}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+export function CalloutLegend({ callouts, lang, hoveredIdx, onHover, darkSurface = false }) {
+  if (!Array.isArray(callouts) || callouts.length === 0) return null;
+  return (
+    <ol className={`grid grid-cols-1 gap-1.5 px-3.5 py-2.5 sm:grid-cols-2 ${darkSurface ? 'text-white/90' : 'border-t border-border-subtle bg-ink-base/40 text-cream'}`}>
+      {callouts.map((c, idx) => {
+        const active = hoveredIdx === idx;
+        return (
+          <li
+            key={idx}
+            onMouseEnter={() => onHover?.(idx)}
+            onMouseLeave={() => onHover?.(null)}
+            className={`flex items-start gap-2 rounded-lg px-2 py-1 text-[12px] leading-snug transition-colors ${
+              active ? (darkSurface ? 'bg-white/15' : 'bg-ink-hover') : ''
+            }`}
+          >
+            <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-cyan font-mono text-[10.5px] font-bold text-white">
+              {idx + 1}
+            </span>
+            <span className={darkSurface ? 'text-white/95' : 'text-cream-secondary'}>{pickLang(c.label, lang)}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** Real uncropped UI screenshot card with numbered callout pins & zoom lightbox. */
+export function GuideScreenshot({ screenshot, lang, zoomHint, showMarkersLabel, hideMarkersLabel, onZoom }) {
   const [failed, setFailed] = useState(false);
+  const [hoveredIdx, setHoveredIdx] = useState(null);
+  const [showPins, setShowPins] = useState(true);
+
   if (!screenshot?.src || failed) return null;
   const caption = pickLang(screenshot.caption, lang);
+  const callouts = Array.isArray(screenshot.callouts) ? screenshot.callouts : [];
+
   return (
-    <figure className="my-4 overflow-hidden rounded-2xl border border-border-subtle bg-ink-raised">
-      <button
-        type="button"
-        onClick={() => onZoom?.({ src: screenshot.src, caption })}
-        title={zoomHint}
-        className="group relative block w-full cursor-zoom-in overflow-hidden bg-ink-base text-left"
-      >
-        <img
-          src={screenshot.src}
-          alt={caption}
-          loading="lazy"
-          onError={() => setFailed(true)}
-          className="w-full max-h-[360px] object-cover object-top transition-transform duration-200 group-hover:scale-[1.01]"
-        />
-        <span className="print:hidden pointer-events-none absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-[11.5px] text-white opacity-90 backdrop-blur-sm">
-          <Icon name="search" className="h-3.5 w-3.5" />
-          {zoomHint}
-        </span>
-      </button>
-      {caption && (
-        <figcaption className="border-t border-border-subtle px-3.5 py-2 text-[12px] text-cream-secondary">
-          {caption}
+    <figure className="my-3 overflow-hidden rounded-2xl border border-border-subtle bg-ink-raised shadow-sm">
+      <div className="relative bg-ink-base">
+        <button
+          type="button"
+          onClick={() => onZoom?.({ src: screenshot.src, caption, callouts })}
+          title={zoomHint}
+          className="group relative block w-full cursor-zoom-in overflow-hidden text-left"
+        >
+          <img
+            src={screenshot.src}
+            alt={caption}
+            loading="lazy"
+            onError={() => setFailed(true)}
+            className="block h-auto w-full transition-transform duration-200 group-hover:scale-[1.005]"
+          />
+          {showPins && <CalloutOverlay callouts={callouts} hoveredIdx={hoveredIdx} onHover={setHoveredIdx} />}
+          {zoomHint && (
+            <span className="print:hidden pointer-events-none absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-medium text-white opacity-90 backdrop-blur-sm">
+              <Icon name="search" className="h-3 w-3" />
+              {zoomHint}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {showPins && <CalloutLegend callouts={callouts} lang={lang} hoveredIdx={hoveredIdx} onHover={setHoveredIdx} />}
+
+      {(caption || callouts.length > 0) && (
+        <figcaption className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle px-3.5 py-2 text-[12px] text-cream-secondary">
+          <span className="min-w-0 flex-1">{caption}</span>
+          {callouts.length > 0 && showMarkersLabel && (
+            <button
+              type="button"
+              onClick={() => setShowPins((v) => !v)}
+              className="print:hidden shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium text-cream-muted hover:bg-ink-hover hover:text-cream cursor-pointer"
+            >
+              {showPins ? hideMarkersLabel : showMarkersLabel}
+            </button>
+          )}
         </figcaption>
       )}
     </figure>
