@@ -66,11 +66,11 @@ The invitation code of the default class is `ABC123`. These are local demo accou
 
 ## Models
 
-The system uses the same model for chat, for looking at images and for image captions. It is Qwen3.8 Flash-Next, and the service name is `flash-next`. Retrieval uses `Qwen/Qwen3-Reranker-0.6B` (reranking) and `BAAI/bge-m3` (embeddings). All these models run in separate containers. They are connected to the Docker network `edullm-models`. PDF reading uses the MinerU server `edullm-mineru-vlm`. See [PDF_INGESTION.md](PDF_INGESTION.md) for how to start it. See [MODEL_SERVERS.md](MODEL_SERVERS.md) for how to start the main model server.
+The system uses `Qwen4-35B-A3B-NVFP4` (served as `qwen4-35b`) for chat, looking at images and image captions. Retrieval uses `Qwen/Qwen3-Reranker-0.6B` (reranking) and `BAAI/bge-m3` (embeddings). All these models run in separate containers connected to the Docker network `edullm-models`. PDF reading uses the MinerU server `edullm-mineru-vlm`. See [PDF_INGESTION.md](PDF_INGESTION.md) for how to start it and [MODEL_SERVERS.md](MODEL_SERVERS.md) for how to start the main model server.
 
 Every model server checks one shared key; how it is made and loaded is in [MODEL_SERVERS.md](MODEL_SERVERS.md#the-key).
 
-After the first start, open the LLM Config page with the administrator account. Under Model servers, set the shared key, then the address and the model name of each server, and press Test all. Use the container name for the model address, for example `http://m4-flashnext-v030:8000/v1`. The page also shows the status of each model server. See [DATABASE.md](DATABASE.md) for the meaning of each setting.
+After the first start, open the LLM Config page with the administrator account. Under Model servers, set the shared key, then the address and the model name of each server, and press Test all. Use the container name for the model address, for example `http://qwen4-35b:8000/v1` with model `qwen4-35b`. The page also shows the status of each model server and per-server generation parameters (`reasoning_effort`, recommended `high`, and `max_output_tokens`, default `16384`). See [DATABASE.md](DATABASE.md) for the meaning of each setting.
 
 The backend and the worker of the development environment must be able to reach this network. So create it first, then connect the model containers to it:
 
@@ -112,11 +112,11 @@ curl http://localhost:8080/api/health
 A working home page and health check only show that the website is available. To check search, do the following:
 
 1. With the teacher account, upload a small PDF in a lab course.
-2. Wait until the document is published. The document is published automatically after every page has been read.
+2. Wait until MinerU finishes reading and indexing it, then click **Publish** in the document view (uploads wait as a draft for the teacher).
 3. With a student account, ask a question that can only be answered by reading this PDF.
 4. Check that the answer cites the right pages.
 
-New classes start with exam mode off (`NEW_CLASS_EXAM_MODE`). In exam mode the assistant reads only the files the teacher allowed, and answers without the course when none is allowed. To try it, turn off exam mode in the class settings, or allow the file there.
+New classes start with exam mode off (`NEW_CLASS_EXAM_MODE`). In exam mode the assistant reads only the files the teacher allowed, and answers without the course when none is allowed; tools during the exam follow `exam_features` (all off by default). To stop dev without taking down Grafana/Prometheus or the shared `polytech_ai_tp_default` network, run `docker compose stop frontend backend worker postgres searxng python-runner` instead of `docker compose down`.
 
 ## Tests
 

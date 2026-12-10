@@ -95,8 +95,8 @@ MinerU reads every page → captions for the pictures → index → publish
 
 ### Model and scheduling
 
-- The main model (Flash-Next, served as `flash-next`), the same one that answers
-  the students and runs view_image. No second model: memory on the Spark is
+- The main model (`Qwen4-35B-A3B-NVFP4`, served as `qwen4-35b`), the same one that answers
+  the students and runs `view_image`. No second model: memory on the Spark is
   short, and a small vision model would need its own tests and upkeep.
 - The worker sends all caption requests of a document at once and lets the
   model server schedule them. Each request has a low priority, so a
@@ -107,8 +107,7 @@ MinerU reads every page → captions for the pictures → index → publish
   value first; caption requests send a higher number than chat requests (the
   default, 0). Captions use priority 10 (admin key
   `PICTURE_CAPTION_PRIORITY`).
-- Measured on 2026-10-29 (vLLM build of the salient recipe, with MTP and our
-  prefix cache options): the server starts and runs at the same speed as
+- Historical measurement on 2026-10-29 (previous `Flash-Next` vLLM server with MTP and our prefix cache options): the server starts and runs at the same speed as
   without the setting. 108 captions sent at once, a student request of about
   6,000 tokens: without priority the student waits 120 s for the first token;
   with priority 10, 4.1 s (median, 2.8 s with no load) and the answer takes

@@ -6,8 +6,8 @@ the app, without Grafana's menus:
 | Dashboard | Shows | Source |
 |---|---|---|
 | System | Which containers of the teachers' installation and which model servers run; memory, swap, free disk, time since the last backup, CPU, GPU use, temperature and power; memory and CPU by container. The dev containers are in a folded row at the bottom | Prometheus |
-| Answers | Questions, median time by mode, tool limit reached (research only), failures, questions asked back, thumbs down; questions per hour and answer time by mode; a table by mode; why runs stopped. Limits: questions refused before they started (by reason), students at a limit now, reset requests, resets this week, token use by class (no names). The latest 200 questions; model calls by purpose; document jobs; reading PDFs (MinerU): time per page, wait before reading, time until students can use the file | PostgreSQL |
-| Model servers | Four health panels on top: requests waiting, time to first token (95%), KV cache used, paused requests. Folded below, for tuning: speed (time to first token, time between tokens, whole request, tokens per second, where the time of an LLM request goes), caches, MTP (speculative decoding), request sizes and the cache settings each server started with. Every panel has an (i) that says what it means | Prometheus |
+| Answers | Questions, median answer time, tool limit reached, failures, questions asked back, thumbs down; questions per hour and answer time; why runs stopped. Limits: questions refused before they started (by reason), students at a limit now, reset requests, resets this week, token use by class (no names). The latest 200 questions; model calls by purpose; document jobs; reading PDFs (MinerU): time per page, wait before reading, time until students can use the file | PostgreSQL |
+| Model servers | Four health panels on top: requests waiting, time to first token (95%), KV cache used, paused requests. Folded below, for tuning: speed (time to first token, time between tokens, whole request, tokens per second, where the time of an LLM request goes), caches, speculative decoding (DFlash2), request sizes and the cache settings each server started with. Every panel has an (i) that says what it means | Prometheus |
 
 The Answers dashboard has two choices at the top. "Database" picks the dev
 database or the teachers' database (the default is Teachers). "Sessions" leaves
@@ -27,7 +27,7 @@ Five containers in `docker-compose.override.yml` (the dev stack):
 | `edullm-cadvisor` | Which containers run, and their memory and CPU | 256 MB |
 
 Together they used about 180 MB on 2026-10-15. None of them has a port on the
-host. The model servers (Flash-Next, reranker, embeddings, MinerU) already
+host. The model servers (`qwen4-35b`, reranker, embeddings, MinerU) already
 publish vLLM metrics; Prometheus reads them on the network `edullm-models`.
 
 The teachers' stack ([RELEASE_TEACHERS.md](RELEASE_TEACHERS.md)) has no

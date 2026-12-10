@@ -16,6 +16,7 @@ The worker reads PDFs only. The old worker (text cleaning in `parsing.py`, split
 | `gpu_gate.py` | Says whether the worker may work now: it pauses while the chat is busy, and also while the GPU is busy (no effect without a local GPU). |
 | `queue.py` | Takes a job with `FOR UPDATE SKIP LOCKED`. Each claim has a lock token and a lease; a job whose lease ran out can be taken again. |
 | `structured_ingest.py` | The reading job: MinerU reads each page, and the pages, blocks and pictures are stored as a draft. Its `sweep` is the housekeeping between jobs (below). |
+| `structured_rows.py` | Database row-building helpers split out of `structured_ingest.py` (pages, blocks, assets and exclusions). |
 | `structured_index.py` | The index job: cuts the blocks into passages, makes the embeddings and the full-text vectors, and publishes the revision when every page was read. |
 | `picture_captions.py` | Two or three French sentences on each picture, written by the main model, so that search finds the page (see [PICTURE_CAPTIONS.md](PICTURE_CAPTIONS.md)). |
 | `pdf_reader.py`, `pdf_mineru.py`, `pdf_mineru_cli.py` | Call MinerU and turn its result into pages and blocks. |

@@ -32,7 +32,7 @@ The keys below are the ones the code reads. An empty value means "use the defaul
 
 | Key | Fallback when empty | Meaning |
 | --- | --- | --- |
-| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | the environment values of the same name | The main model. In the current deployment this is Qwen3.8 Flash-Next, served under the name `flash-next`. |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | the environment values of the same name | The main model. In the current deployment this is `Qwen4-35B-A3B-NVFP4`, served under the name `qwen4-35b`. |
 | `AGENT_BASE_URL`, `AGENT_API_KEY`, `AGENT_MODEL` | the main model | The model of the research agent. |
 | `VLM_BASE_URL`, `VLM_API_KEY` | the main model's URL and key | The vision model that reads images (`view_image`, "Write with AI"). |
 | `VLM_MODEL` | none: empty means vision is off | The name of the vision model. It never falls back to a text model. |
@@ -43,10 +43,11 @@ The keys below are the ones the code reads. An empty value means "use the defaul
 | `RERANK_ENABLED` | `on` | `off` turns reranking off and keeps `RERANK_URL` (the admin switch, since 2026-11-19). |
 | `RERANK_MODEL` | `Qwen/Qwen3-Reranker-0.6B` | The reranker. A name that contains `qwen3-reranker` is treated as Qwen3-Reranker (the current deployment). |
 | `TOKEN_ALPHA`, `TOKEN_BETA` | `0.2`, `1.0` | Weights of the billed tokens: `prompt tokens * alpha + completion tokens * beta`. |
-| `HISTORY_CONTEXT_PERCENT` | `30` | Share of the model's context (0-50%) that the chat history sent with a message may use, in estimated tokens (characters divided by 3). The oldest turns are dropped first, several at once (see ARCHITECTURE.md). Replaces `CONTEXT_MAX_TOKENS` (8000 tokens), which is no longer read. |
+| `HISTORY_CONTEXT_PERCENT` | `50` | Share of the model's context (0-70%) that the chat history sent with a message may use, in estimated tokens (characters divided by 3). The oldest turns are dropped first, several at once (see ARCHITECTURE.md). |
 | `PDF_MINERU_SERVER_URL` | the `PDF_MINERU_SERVER_URL` of the worker's environment | The MinerU server. The worker reads it again at each tick. |
 | `PDF_MINERU_API_KEY` | `LLM_API_KEY`, else the `PDF_MINERU_API_KEY` of the worker's environment | The key of the MinerU server (see [MODEL_SERVERS.md](MODEL_SERVERS.md#the-key)). The worker gives it to MinerU's client as `MINERU_VL_API_KEY`. |
-| `AGENT_MAX_TOOL_CALLS`, `AGENT_MAX_VISUAL_CALLS`, `AGENT_RESEARCH_SECONDS`, `AGENT_TOTAL_SECONDS`, `AGENT_CALL_SECONDS`, `AGENT_MAX_INPUT_TOKENS` | the defaults in [API.md](API.md) | The limits of one research run. |
+| `AGENT_MAX_TOOL_CALLS`, `AGENT_MAX_VISUAL_CALLS`, `AGENT_MAX_CODE_CALLS`, `AGENT_RESEARCH_SECONDS`, `AGENT_TOTAL_SECONDS`, `AGENT_CALL_SECONDS`, `AGENT_MAX_INPUT_TOKENS` | the defaults in [API.md](API.md) | The limits of one research run. |
+| `MAIN_MODEL_PARAMS`, `CHAT_SERVERS` | `{}` / `[]` | JSON storing per-server generation parameters (`reasoning_effort`, `max_output_tokens`, `temperature`, `top_p`, `top_k`, `presence_penalty`) and configured chat servers in the Admin LLM Config tab. |
 
 The keys `ROUTER_*`, `INGEST_*`, `INGEST_TOKEN_BUDGET`, `RAG_MAX_RETRIES` and `RERANK_SCORE_THRESHOLD` belonged to features that were removed. No code reads them. `seed.py` still writes some of them, and an older database may still hold them.
 
@@ -82,9 +83,10 @@ A class is owned by one teacher and joined by students with an invite code.
 | teacher_id | UUID | Foreign key to `users.id`. The owner (a teacher, or an admin after a transfer). |
 | invite_code | String(6) | Unique. Students join with it. |
 | is_deleted | Boolean | Default false. Soft delete. |
-| exam_mode | Boolean | Default false. When true, students and the agent may use only the files allowed in the exam (`documents.exam_allowed`); with none, the agent answers without the course. Web search, Python, uploads and deep research are off. New classes get the value of `NEW_CLASS_EXAM_MODE` (off by default since 2026-11-26). Added by migration `m4f_answer_modes_v1`. |
+| exam_mode | Boolean | Default false. When true, students and the agent may use only the files allowed in the exam (`documents.exam_allowed`); with none, the agent answers without the course. Tool permissions follow `exam_features` (all off by default). New classes get the value of `NEW_CLASS_EXAM_MODE` (off by default since 2026-11-26). Added by migration `m4f_answer_modes_v1`. |
 | exam_mode_since | Timestamp | Nullable. When exam mode was turned on (null while it is off). During the exam, students do not see the conversations they started before it (`session_service.visible_in_exam`); the teacher's audit does. Added by `m5c_exam_mode_since_v1`, which set it to the time of the migration for the classes already in exam mode. |
-| features | JSON | Default `{}`. What students may use in the class: `upload`, `web`, `code`, `deep`, each true or false. A missing key means on. Added by `m4p_features_v1`. |
+| features | JSON | Default `{}`. What students and the assistant may use in the class outside exam mode: `upload`, `web`, `server_code`, `code`, `deep`, each true or false. A missing key means on. Added by `m4p_features_v1`. |
+| exam_features | JSON | Default `{}`. Per-class tool permissions while `exam_mode` is active (`upload`, `web`, `server_code`, `code`, `deep`, each true or false; a missing key means off). Ignores normal `features` and lab overrides. Added by `m5f_exam_features_v1`. |
 | created_at | Timestamp | |
 
 ### class_students
@@ -107,7 +109,7 @@ A lab is one activity inside a class. Chat sessions and lab documents belong to 
 | class_id | UUID | Foreign key to `classes.id`. |
 | name | String(255) | |
 | is_active | Boolean | Default true. False locks the lab: chat is refused. |
-| feature_overrides | JSON | Default `{}`. This lab's own choice per feature (`upload`, `web`, `code`, `deep`): `on` or `off`. A missing key follows the class. Exam mode turns every feature off. Added by `m4p_features_v1`. |
+| feature_overrides | JSON | Default `{}`. This lab's own choice per feature (`upload`, `web`, `server_code`, `code`, `deep`): `on` or `off`. A missing key follows the class. Exam mode uses `classes.exam_features` instead. Added by `m4p_features_v1`. |
 | is_deleted | Boolean | Default false. Soft delete. |
 | created_at | Timestamp | |
 
@@ -173,17 +175,18 @@ The messages of a session, with the tokens each one used.
 | billed_tokens | Integer | Nullable. The weighted tokens charged to the quota. |
 | feedback | Enum | Nullable. `up` or `down`, set by the student on an answer. |
 | clarification | JSON | Nullable. `{"question", "options"}` when the answer is a question back to the student. Added by migration `m4e_clarification_v1`. |
-| answer_mode | String(16) | Nullable. History only: the mode that wrote an answer, from 2026-10-15 to 2026-12-01 (`direct`, `search` or `research`; only `research` after 2026-11-26). No longer written: there is one way to answer. Added by migration `m4f_answer_modes_v1`. |
 | attachments | JSON | Nullable. On a student question: what it attached, `[{kind, id, name}]` with kind `file` (`chat_files`), `document` (a course file) or `session` (an earlier chat). Added by `m4s_chat_files_v1`. |
 | version_of | UUID | Nullable. Foreign key to `messages.id`. On a new version of the last question (edit or new answer): the first question of its group. Added by `m4t_message_versions_v1`. |
 | superseded_at | Timestamp | Nullable. Set on a question and its answer when a newer version replaces them. The model's history and the export leave them out; the student's session and the audit show them. Analytics and quota count every version. Added by `m4t_message_versions_v1`. |
 | course_use | String(16) | Nullable. On an answer: `cited` (it cites course pages), `not_found` (course tools were called, it cites nothing) or `none` (no course tool call). Null for a question back and for older answers. Added by `m4v_course_use_v1`. |
-| tasks | JSON | Nullable. On an answer: the task checklist the model kept while answering, `[{id, content, status}]`. Added by `m4w_task_checklist_v1`. |
 | web_sources | JSON | Nullable. On an answer: the web sources it cites as `[W#]`, `[{id, url, title}]` (web search, `agent/tools/web.py`). Added by `m4x_web_sources_v1`. |
 | code_runs | JSON | Nullable. On an answer: the Python runs made while answering, `[{id, code, stdout, stderr, result, images, status, where}]` (`agent/tools/code.py`; `images` are `chat_files` ids; `where`: `server` or `browser`, missing on runs before 2026-11-26, which ran in the browser). Added by `m4y_code_runs_v1`. |
+| shown_pages | JSON | Nullable. On an answer: up to 2 original course slide images shown inline by `show_page`. Added by `m5d_shown_pages_v1`. |
 | follow_ups | JSON | Nullable. On an answer: the suggested next questions, `[string]` (`agent/follow_ups.py`). Added by `m4z_follow_ups_v1`. |
 | context_summary | TEXT | Nullable. On a student question: the summary of the conversation before it, sent in front of it once the older messages no longer fit the history (`agent/context/compaction.py`). Added by `m5a_context_summary_v1`. |
 | context_summary_snapshot | JSON | Nullable. The course file revisions that summary was written with, `{document id: revision id}`; with other revisions it is not used. Added by `m5a_context_summary_v1`. |
+
+*(Note: `messages.answer_mode` from `m4f` and `messages.tasks` from `m4w` were removed by `m5e_drop_unused_message_columns_v1`.)*
 | created_at | Timestamp | |
 
 ## Usage and quota
@@ -607,7 +610,7 @@ A job whose lease ran out is claimed again. Columns from `task_kind` to `lease_e
 
 ## Research agent
 
-These tables are written by the chat for every answer. They were added by migration `m4c_research_persistence_v1`. The columns `messages.clarification` and `messages.answer_mode` and `classes.exam_mode` came later (see above).
+These tables are written by the chat for every answer. They were added by migration `m4c_research_persistence_v1`. The columns `messages.clarification`, `messages.shown_pages`, `classes.exam_mode` and `classes.exam_features` came later (see above).
 
 ### agent_runs
 
@@ -674,7 +677,7 @@ One row per model, embedding or rerank call of a run.
 | --- | --- | --- |
 | call_id | UUID | Primary key. |
 | run_id | UUID | Foreign key to `agent_runs.id`. |
-| purpose | String(32) | `agent`, `answer`, `answer_check`, `citation_correction`, `answer_language`, `retrieval_gate`, `vision`, `embedding` or `rerank` (older runs of the removed Search and Direct modes also `search_query`, `search_answer`, `search_check`, `direct_answer`). |
+| purpose | String(32) | `agent`, `answer`, `citation_correction`, `vision`, `embedding` or `rerank` (historical runs also recorded `answer_check`, `answer_language`, `retrieval_gate`, `search_query`, `search_answer`, `search_check`, `direct_answer`). |
 | model | String(255) | |
 | input_tokens, output_tokens | Integer | Nullable. |
 | usage_source | String(16) | `actual`, `estimated` or `none`. |

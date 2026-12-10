@@ -10,8 +10,8 @@ The React app (Vite, Tailwind, Zustand) that students, teachers and admins use. 
 | `src/pages/chat/` | The parts of the chat page: session list, message box, history line, quota meter, join-a-class window. |
 | `src/pages/teacher/` | The tabs of a class or a lab: Settings, Rules, Students, Audit, Test drive. Analytics and Documents are shared components. |
 | `src/pages/admin/` | The admin tabs: Users, Classes, Documents, LLM Config, Maintenance. Monitoring is `components/MonitoringPanel.jsx`. |
-| `src/components/` | Pieces used by several pages: a chat message with its sources, the document manager, the PDF preview, analytics, reports, the sidebar, icons (`Icon.jsx`, lucide), the guided tours. |
-| `src/lib/` | Code without React: the API client, the chat stream events, citations, answer modes, quota, rules, the history line, and more. Each file with logic has a `*.test.js` next to it. |
+| `src/components/` | Pieces used by several pages: a chat message with its sources (`Turns.jsx`, `TurnParts.jsx`), the document manager, the PDF preview, analytics, reports, the sidebar, icons (`Icon.jsx`, lucide), the guided tours and the trilingual illustrated Help Center (`HelpCenterModal.jsx`, `GuideVisuals.jsx`, using screenshots in `public/guide/*.webp`). |
+| `src/lib/` | Code without React: the API client, the chat stream events, citations, Help Center guide data (`guideContent.js`), quota, rules, the history line, and more. Each file with logic has a `*.test.js` next to it. |
 | `src/store/` | The Zustand store of the signed-in user (`authStore.js`). |
 
 `Chat.jsx`, `Teacher.jsx` and `Admin.jsx` hold the page frame and its state; each tab or panel lives in its own file in the folder of the same name.
